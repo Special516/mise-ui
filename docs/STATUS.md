@@ -634,6 +634,7 @@ cargo test -p mise-core --lib mise_install::tests::downloads -- --ignored
 已关闭：产品/仓库名（`mise-ui`）、仓库可见性（公开）、清单草稿持久化（ADR-0012）、项目页复制命令（ADR-0013）、发行版如何确定（ADR-0016）、预检如何分类（ADR-0017）、Windows 包格式（NSIS，M5-04）、代码签名（自签名发布、不申请证书，ADR-0033）、英文文档（`README.en.md` / `CONTRIBUTING.en.md` 已完成，M5-04）、发布工作流（`release.yml` 已建，按 tag 读取 `docs/RELEASE-NOTES-<version>.md`）。
 
 ## Session log
+- 2027-01-01 修复 GUI 启动时误报「未激活 / shims 不在 PATH」：启动脚本扫描支持带引号的 mise 路径写法，并新增「仅 shims」用户（profile 直接 export mise/shims 进 PATH）的识别；实测本机 ~/.zshrc 第 54 行命中。
 
 - **2026-12-25（升级提示修正与 v0.2.0 发布）** — 按反馈让单工具入口只显示对应升级指引，主提醒只统计当前范围、新版本线降为次要/折叠；新增按目标忽略与设置页恢复（`config/updates.json` schema 2，ADR-0056）。PR #35 并入 `main`；`release/0.2.0` 经 PR #36 合并（`f0328b8`），推送 `v0.2.0` tag 后 GitHub Release 发布 5 个资产（macOS Intel 首跑被取消，重跑失败作业成功）；Windows 安装包已下载核对 SHA256 与未签名状态。验证见本节 `Verification`。
 - **2026-12-21（M11 评审修复）** — 修 3 个阻塞 + 7 条 P1：升级写配置前备份到 `state/upgrade-backups/`，失败/取消恢复并在结果逐项报告（不再虚假承诺原配置未改）；版本线请求也进入 `--bump` 跨线候选；Python cpython 去前缀、pypy 用 edition 作版本线；Exact 校验版本线且升级只接受数值更新；`mise ls --global` 20s 超时 + 取消透传 + 升级槽位 RAII 复位 + 规划可取消；`run_collect` 并行排空 stdout/stderr 并回收看门狗；latest 共享 60s 预算；启动检查失败仅在 manual 时展示；补可注入后端与 JSON 夹具离线测试。新增 ADR-0055、变更片段与 CHANGELOG/ARCHITECTURE/PRODUCT/设计 README 更新。补修取消与 spawn 登记竞态：`Runner::spawn` 持 pid 锁与取消 flag 握手，`run_collect` 看门狗与 `run_streaming` 等待循环每 20ms 检查取消并终止进程树，取消统一返回 `Error::Cancelled`；新增确定性取消测试。补修复审 A/C：浅于线粒度的请求不再产生假版本线候选（含候选防御），超时只终止进程不置位共享取消 flag、`Timeout` 不再被改写为「已取消」。

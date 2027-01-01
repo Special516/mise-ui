@@ -340,8 +340,31 @@ pub fn resolve_shell_fields(info: &mut crate::MiseInfo) {
     if info.activated {
         return;
     }
-    let hook = find_profile_hook(info.shell.as_deref());
-    apply_shell_fields(info, hook.as_ref());
+    let hint = info.shell.as_deref();
+    resolve_shell_fields_with_profile(
+        info,
+        find_profile_hook(hint).as_ref(),
+        find_profile_shims_path(hint).as_ref(),
+    );
+}
+
+/// 纯函数：按启动脚本扫描结果补齐 shell 字段（单测用，不碰真实环境）。
+///
+/// 有 activate 钩子 → activate + shims 都按可用处理；没有钩子但启动脚本把
+/// shims 加进了 PATH → 仅补 `shims_on_path`（用户的终端走「仅 shims」模式，
+/// `activated` 保持 false，与 doctor 的观察一致）。
+fn resolve_shell_fields_with_profile(
+    info: &mut crate::MiseInfo,
+    hook: Option<&ShellProfileHook>,
+    shims_path: Option<&ShellProfileHook>,
+) {
+    if let Some(hook) = hook {
+        apply_shell_fields(info, Some(hook));
+        return;
+    }
+    if shims_path.is_some() {
+        info.shims_on_path = true;
+    }
 }
 
 fn apply_shell_fields(info: &mut crate::MiseInfo, hook: Option<&ShellProfileHook>) {
@@ -394,17 +417,55 @@ pub fn find_profile_hook_in(
     home: &std::path::Path,
     shell_hint: Option<&str>,
 ) -> Option<ShellProfileHook> {
+    scan_profiles(home, shell_hint, contains_mise_activate)
+}
+
+/// 只读扫描当前用户的 shell 启动脚本，找第一处把 mise shims 加进 PATH 的行。
+///
+/// 「仅 shims」用户不写 `mise activate`，而是直接
+/// `export PATH="$HOME/.local/share/mise/shims:$PATH"`（fish 用 `fish_add_path`、
+/// pwsh 改 `$env:PATH`）。GUI 进程的 PATH 不含 shims 时，这条证据能避免把
+/// 已配置好的终端误报成「shims 不在 PATH」。
+pub fn find_profile_shims_path(shell_hint: Option<&str>) -> Option<ShellProfileHook> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|value| !value.is_empty())?;
+    let home = std::path::PathBuf::from(home);
+    let hint = resolve_shell_hint(shell_hint).unwrap_or_default();
+    find_profile_shims_path_in(&home, Some(hint.as_str()))
+}
+
+/// 指定 `home` 与 shell 名的 shims-PATH 扫描实现（单测用，不碰真实环境）。
+pub fn find_profile_shims_path_in(
+    home: &std::path::Path,
+    shell_hint: Option<&str>,
+) -> Option<ShellProfileHook> {
+    scan_profiles(home, shell_hint, contains_shims_path)
+}
+
+/// 按 shell 提示遍历启动脚本，返回第一处命中 `matches` 的行。
+fn scan_profiles(
+    home: &std::path::Path,
+    shell_hint: Option<&str>,
+    matches: fn(&str) -> bool,
+) -> Option<ShellProfileHook> {
     for family in profile_families(shell_hint) {
         for path in family_profile_files(home, family) {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            if let Some((line, command)) = find_hook_in_text(&text) {
-                return Some(ShellProfileHook {
-                    file: display_profile_path(&path, home),
-                    line,
-                    command,
-                });
+            for (index, raw) in text.lines().enumerate() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if matches(line) {
+                    return Some(ShellProfileHook {
+                        file: display_profile_path(&path, home),
+                        line: index + 1,
+                        command: line.to_string(),
+                    });
+                }
             }
         }
     }
@@ -501,7 +562,9 @@ fn contains_mise_activate(line: &str) -> bool {
         let start = from + offset;
         let end = start + 4;
         let boundary_before = start == 0 || !is_word_byte(bytes[start - 1]);
-        let rest = line[end..].trim_start_matches([' ', '\t']);
+        // 引号写法：`eval "$("$HOME/.local/bin/mise" activate zsh)"`——
+        // mise 与 activate 之间隔着收引号（可能再带空格），不能因此漏判。
+        let rest = line[end..].trim_start_matches([' ', '\t', '"', '\'', '`']);
         if boundary_before
             && rest.len() >= "activate".len()
             && rest.starts_with("activate")
@@ -515,6 +578,17 @@ fn contains_mise_activate(line: &str) -> bool {
         from = end;
     }
     false
+}
+
+/// 行内是否把 mise 的 shims 目录加进了 PATH（「仅 shims」用户的典型写法）。
+///
+/// 三个词同时出现才算：`mise` + `shims` + `path`（大小写不敏感，覆盖
+/// `export PATH=.../mise/shims`、`fish_add_path .../mise/shims`、
+/// `$env:PATH = ...\\mise\\shims`）。缺 `path` 的行（如 `cd .../mise/shims`）
+/// 不改变 PATH，不作为证据。
+fn contains_shims_path(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    lower.contains("mise") && lower.contains("shims") && lower.contains("path")
 }
 
 fn is_word_byte(byte: u8) -> bool {
@@ -898,6 +972,114 @@ mod tests {
         let hook = find_profile_hook_in(&home, None).expect("fish hook");
         assert_eq!(hook.file, "~/.config/fish/config.fish");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn profile_hook_matches_activation_lines_with_quoted_mise_path() {
+        // 常见写法：mise 路径带引号，activate 与 mise 之间隔着收引号。
+        let quoted = r#"    eval "$("$HOME/.local/bin/mise" activate zsh)""#;
+        assert_eq!(
+            find_hook_in_text(quoted),
+            Some((1, quoted.trim().to_string()))
+        );
+        assert_eq!(
+            find_hook_in_text("eval \"$('mise' activate bash)\""),
+            Some((1, "eval \"$('mise' activate bash)\"".to_string()))
+        );
+        assert_eq!(
+            find_hook_in_text("eval \"$(`mise` activate fish)\""),
+            Some((1, "eval \"$(`mise` activate fish)\"".to_string()))
+        );
+        // 引号补判不能把别的词误认成 activate。
+        assert_eq!(find_hook_in_text("mise \"install\" node@24"), None);
+    }
+
+    #[test]
+    fn contains_shims_path_requires_mise_shims_and_path_together() {
+        assert!(contains_shims_path(
+            "export PATH=\"$HOME/.local/share/mise/shims:$PATH\""
+        ));
+        assert!(contains_shims_path("fish_add_path ~/.local/share/mise/shims"));
+        assert!(contains_shims_path(
+            "$env:PATH = \"$env:PATH;$env:USERPROFILE\\AppData\\Local\\mise\\shims\""
+        ));
+        // 没有 PATH 的行不构成证据。
+        assert!(!contains_shims_path("cd ~/.local/share/mise/shims"));
+        assert!(!contains_shims_path("mise reshim"));
+        assert!(!contains_shims_path("eval \"$(mise activate zsh)\""));
+    }
+
+    #[test]
+    fn profile_scan_finds_shims_path_export_for_shims_only_users() {
+        let home =
+            std::env::temp_dir().join(format!("mise-ui-shims-path-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join(".zshrc"),
+            "# mise\nif [ -x \"$HOME/.local/bin/mise\" ]; then\n    export PATH=\"$HOME/.local/share/mise/shims:$PATH\"\n    eval \"$(:)\"\nfi\n",
+        )
+        .unwrap();
+        let found = find_profile_shims_path_in(&home, Some("/bin/zsh")).expect("shims line");
+        assert_eq!(found.file, "~/.zshrc");
+        assert_eq!(found.line, 3);
+        assert!(found.command.contains("mise/shims"));
+        // 没有这类行时返回 None，不给误报留空间。
+        std::fs::write(home.join(".zshrc"), "export EDITOR=vim\n").unwrap();
+        assert_eq!(find_profile_shims_path_in(&home, Some("/bin/zsh")), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn resolve_shell_fields_marks_shims_only_when_profile_exports_shims_path() {
+        let shims_line = ShellProfileHook {
+            file: "~/.zshrc".to_string(),
+            line: 53,
+            command: "export PATH=\"$HOME/.local/share/mise/shims:$PATH\"".to_string(),
+        };
+        let mut info = minimal_gui_info();
+        resolve_shell_fields_with_profile(&mut info, None, Some(&shims_line));
+        // 仅 shims 模式：shims_on_path 补 true，activated 保持 doctor 观察到的 false。
+        assert!(info.shims_on_path);
+        assert!(!info.activated);
+    }
+
+    #[test]
+    fn resolve_shell_fields_still_prefers_activate_hook_over_shims_line() {
+        let hook = ShellProfileHook {
+            file: "~/.zshrc".to_string(),
+            line: 55,
+            command: "eval \"$('$HOME/.local/bin/mise' activate zsh)\"".to_string(),
+        };
+        let shims_line = ShellProfileHook {
+            file: "~/.zshrc".to_string(),
+            line: 53,
+            command: "export PATH=\"$HOME/.local/share/mise/shims:$PATH\"".to_string(),
+        };
+        let mut info = minimal_gui_info();
+        resolve_shell_fields_with_profile(&mut info, Some(&hook), Some(&shims_line));
+        assert!(info.activated);
+        assert!(info.shims_on_path);
+    }
+
+    /// 构造 GUI 进程环境下的 MiseInfo（doctor 观察到未激活、shims 不在进程 PATH）。
+    fn minimal_gui_info() -> crate::MiseInfo {
+        crate::MiseInfo {
+            binary_path: "/Users/dev/.local/bin/mise".to_string(),
+            version: "2026.12.22 macos-x64".to_string(),
+            platform: Some("macos-x64".to_string()),
+            install_method: crate::InstallMethod::Standalone,
+            self_update_available: false,
+            data_dir: None,
+            config_dir: None,
+            cache_dir: None,
+            shims_dir: None,
+            shell: Some("/bin/zsh".to_string()),
+            shims_on_path: false,
+            activated: false,
+            config_files: vec![],
+            ignored_config_files: vec![],
+            warnings: vec![],
+        }
     }
 
     #[test]
