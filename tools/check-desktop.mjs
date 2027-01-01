@@ -865,7 +865,7 @@ async function main() {
       await evaluate(
         "(() => { const b = document.querySelector('[data-lifecycle-plan=\"update\"]'); if (!b) return false; b.click(); return true; })()"
       ),
-      "更新卡片没有「生成更新计划」按钮"
+      "更新卡片没有「更新 mise」按钮"
     );
     await waitFor(
       "!!document.querySelector('[data-lifecycle-panel=\"confirm\"]')",
@@ -885,7 +885,7 @@ async function main() {
     `);
     check(/不改 mise 的配置文件/.test(updatePlan.text), `更新计划未说明影响范围：${updatePlan.text}`);
     check(/回滚/.test(updatePlan.text), `更新计划未说明回滚：${updatePlan.text}`);
-    check(/可能的失败原因/.test(updatePlan.text), `更新计划未列出失败原因：${updatePlan.text}`);
+    check(/风险/.test(updatePlan.text), `更新计划未列出风险：${updatePlan.text}`);
 
     const allowedCommands = [
       "mise self-update",

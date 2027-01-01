@@ -288,7 +288,7 @@ export interface InstallMethodReport {
 export type ShellMode = "activated" | "shimsOnly" | "neither" | "unknown";
 
 /** shell 证据来源：activate 状态 / shims 字段 / paths 对照 / shell 名。 */
-export type ShellEvidenceKind = "activated" | "shimsOnPath" | "shimsPath" | "shellName";
+export type ShellEvidenceKind = "activated" | "shimsOnPath" | "shimsPath" | "shellName" | "profile";
 
 export interface ShellEvidence {
   kind: ShellEvidenceKind;
@@ -309,6 +309,13 @@ export interface ShellIntegrationReport {
 
 /** 安装还是更新；两者共用同一套计划/确认/执行语义。 */
 export type LifecycleAction = "install" | "update";
+
+/** 生命周期命令的逐行输出事件（`lifecycle://progress`）；前端据此画进度条与最新输出行。 */
+export interface LifecycleProgressEvent {
+  stream: "stdout" | "stderr";
+  line: string;
+  transient: boolean;
+}
 
 /**
  * 执行策略（ADR-0006 / ADR-0029）。`manual` = 没有可执行命令，界面只给说明。

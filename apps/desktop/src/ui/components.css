@@ -403,6 +403,9 @@
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: var(--space-3);
   align-items: stretch;
+  /* 概览顶层是「已安装工具」面板 + 本双栏两段，不是 .panel-stack 的直接子项，
+     所以这里自己补上两段之间的间距（与 .panel-stack 同为 --space-3）。 */
+  margin-top: var(--space-3);
 }
 
 .panel {
@@ -1112,6 +1115,21 @@ td.path,
   font-size: var(--text-xs);
   line-height: var(--leading-snug);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 生命周期结果警示：失败与取消都用红底警告框，和普通成功结果的灰黑文字区分开。 */
+.outcome-alert {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid color-mix(in oklch, var(--destructive) 36%, transparent);
+  border-left: 3px solid var(--destructive);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--destructive-surface) 78%, var(--destructive) 22%);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-relaxed);
   overflow-wrap: anywhere;
 }
 
@@ -2043,6 +2061,134 @@ td.path,
   max-height: calc(100vh - var(--space-8));
   margin: 0;
   overflow-y: auto;
+}
+
+/* 安装/更新执行中的进度提示：能解析出百分比时确定填充，否则显示流动条。 */
+.lifecycle-progress {
+  margin-bottom: var(--space-3);
+}
+
+.lifecycle-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.lifecycle-progress-percent {
+  flex: none;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.lifecycle-bar {
+  height: 6px;
+  margin-top: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  overflow: hidden;
+}
+
+.lifecycle-bar > span {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  transition: width var(--duration-base) var(--ease-out);
+}
+
+.lifecycle-bar.is-indeterminate > span {
+  animation: lifecycle-indeterminate 1.25s ease-in-out infinite;
+}
+
+@keyframes lifecycle-indeterminate {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.lifecycle-progress-line {
+  margin-top: var(--space-2);
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 计划里的「影响 / 风险」两张小卡：各成一块、标题只写一次，条目用无序列表。 */
+.plan-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.plan-card {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+}
+
+.plan-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.plan-card-title {
+  color: var(--foreground);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.plan-card-count {
+  color: var(--faint);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-card-list li {
+  position: relative;
+  padding-left: var(--space-3);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+  overflow-wrap: anywhere;
+}
+
+.plan-card-list li::before {
+  content: "";
+  position: absolute;
+  top: 0.62em;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
 }
 
 .field {

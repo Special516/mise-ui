@@ -1,22 +1,8 @@
-import { useCallback, useState } from "react";
-import {
-  cancelLifecycle,
-  errorText,
-  executeLifecycle,
-  planMiseInstall,
-  planMiseUpdate,
-  type LifecycleAction,
-  type LifecyclePlan,
-  type LifecycleResult
-} from "../../api";
-import {
-  lifecycleAvailabilityNote,
-  lifecycleDebugNote,
-  lifecycleHasCommand,
-  lifecycleHeadline,
-  lifecycleOutcomeNote,
-  lifecycleScopeNote
-} from "../../viewModel";
+import type { LifecycleAction } from "../../api";
+import { lifecycleOutcomeNote } from "../../viewModel";
+import { LifecyclePlanDetails } from "./LifecyclePlanDetails";
+import { LifecycleProgressView } from "./LifecycleProgressView";
+import { useLifecycle } from "./useLifecycle";
 
 /**
  * mise 自身的安装（M4-02）与更新（M4-03）：计划 → 确认 → 执行 → 复检。
@@ -25,6 +11,7 @@ import {
  * - `card`：首启「没装 mise」时用，带标题与背景说明；
  * - `row`：诊断页用，一行「mise 本体 + 当前版本 + 更新路径 + 一个动作」，
  *   计划、确认与输出放进行下方的展开块，不与其他功能抢版面。
+ * 概览页的「一键更新」弹层（`MiseUpdateDialog`）复用同一份状态机与计划详情。
  *
  * 三条产品约束（改动前先读）：
  * 1. **计划先行**：命令、影响范围、权限、回滚、失败原因都先摆出来，确认后才执行（ADR-0018）；
@@ -51,63 +38,11 @@ export function LifecycleGuide({
   /** 行形态的后果句；不传时用 `只更新 mise 本身`。 */
   note?: string;
 }) {
-  type State =
-    | { status: "idle" }
-    | { status: "planning" }
-    | { status: "confirm"; plan: LifecyclePlan }
-    | { status: "running"; plan: LifecyclePlan; cancelRequested: boolean }
-    | { status: "done"; plan: LifecyclePlan; result: LifecycleResult }
-    | { status: "error"; message: string };
-
-  const [state, setState] = useState<State>({ status: "idle" });
-  const [copied, setCopied] = useState<"idle" | "ok" | "fail">("idle");
-
-  const planNow = useCallback(async () => {
-    setState({ status: "planning" });
-    setCopied("idle");
-    try {
-      const plan =
-        action === "install" ? await planMiseInstall(platform) : await planMiseUpdate();
-      setState({ status: "confirm", plan });
-    } catch (error) {
-      setState({ status: "error", message: errorText(error) });
-    }
-  }, [action, platform]);
-
-  const run = useCallback(
-    async (plan: LifecyclePlan) => {
-      setState({ status: "running", plan, cancelRequested: false });
-      try {
-        const result = await executeLifecycle(action, platform, true);
-        setState({ status: "done", plan: result.plan, result });
-        // 执行后复检：安装成功但 PATH 未刷新时，重新检测仍会失败，这里不吞掉它。
-        onRedetect();
-      } catch (error) {
-        setState({ status: "error", message: errorText(error) });
-      }
-    },
-    [action, platform, onRedetect]
+  const { state, planNow, run, cancelRunning, reset } = useLifecycle(
+    action,
+    platform,
+    onRedetect
   );
-
-  const cancelRunning = useCallback(async () => {
-    setState((current) =>
-      current.status === "running" ? { ...current, cancelRequested: true } : current
-    );
-    try {
-      await cancelLifecycle();
-    } catch {
-      // 任务可能刚好自己结束；最终状态由返回结果决定。
-    }
-  }, []);
-
-  const copyCommand = useCallback(async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied("ok");
-    } catch {
-      setCopied("fail");
-    }
-  }, []);
 
   const testId = action === "install" ? "install" : "update";
   const compact = variant === "row";
@@ -137,7 +72,7 @@ export function LifecycleGuide({
 
       {state.status === "confirm" && (
         <div data-lifecycle-panel="confirm">
-          <PlanDetails plan={state.plan} copied={copied} onCopy={copyCommand} />
+          <LifecyclePlanDetails plan={state.plan} />
           <div className="actions">
             {state.plan.available ? (
               <button
@@ -148,7 +83,7 @@ export function LifecycleGuide({
                 确认执行 · {state.plan.display}
               </button>
             ) : null}
-            <button className="btn ghost" data-lifecycle-dismiss onClick={() => setState({ status: "idle" })}>
+            <button className="btn ghost" data-lifecycle-dismiss onClick={reset}>
               取消
             </button>
           </div>
@@ -158,10 +93,11 @@ export function LifecycleGuide({
 
       {state.status === "running" && (
         <div data-lifecycle-panel="running">
-          <p className="strong">
-            正在执行 <span className="mono">{state.plan.display}</span>
-            {state.cancelRequested ? " · 正在取消…" : "…"}
-          </p>
+          <LifecycleProgressView
+            command={state.plan.display}
+            cancelling={state.cancelRequested}
+            progress={state.progress}
+          />
           <p className="muted note-line">
             取消会终止该命令及其子进程，可能留下未完成的下载目录。
           </p>
@@ -180,7 +116,11 @@ export function LifecycleGuide({
 
       {state.status === "done" && (
         <div data-lifecycle-panel="done">
-          <p className="strong" data-lifecycle-outcome={state.result.outcome.status}>
+          <p
+            className={state.result.outcome.status === "succeeded" ? "strong" : "outcome-alert"}
+            role={state.result.outcome.status === "succeeded" ? undefined : "alert"}
+            data-lifecycle-outcome={state.result.outcome.status}
+          >
             {lifecycleOutcomeNote(action, state.result.outcome)}
           </p>
           <p className="muted note-line">
@@ -201,7 +141,7 @@ export function LifecycleGuide({
               重新检测 mise
             </button>
             {!compact && (
-              <button className="btn ghost" onClick={() => setState({ status: "idle" })}>
+              <button className="btn ghost" onClick={reset}>
                 关闭
               </button>
             )}
@@ -225,7 +165,7 @@ export function LifecycleGuide({
           <div className="fact-action">
             {state.status === "idle" && (
               <button className="btn sm" data-lifecycle-plan={testId} onClick={() => void planNow()}>
-                {action === "install" ? "生成安装计划" : "生成更新计划"}
+                {action === "install" ? "生成安装计划" : "更新 mise"}
               </button>
             )}
             {state.status === "planning" && (
@@ -239,7 +179,7 @@ export function LifecycleGuide({
               </button>
             )}
             {state.status === "done" && (
-              <button className="btn sm ghost" onClick={() => setState({ status: "idle" })}>
+              <button className="btn sm ghost" onClick={reset}>
                 关闭
               </button>
             )}
@@ -284,91 +224,5 @@ export function LifecycleGuide({
         </p>
       )}
     </section>
-  );
-}
-
-/** 计划详情：命令、可用性、权限与 PATH、影响、风险、回滚。手动策略下不给命令。 */
-function PlanDetails({
-  plan,
-  copied,
-  onCopy
-}: {
-  plan: LifecyclePlan;
-  copied: "idle" | "ok" | "fail";
-  onCopy: (text: string) => Promise<void>;
-}) {
-  const debugNote = lifecycleDebugNote(plan);
-  return (
-    <>
-      <p className="strong" data-lifecycle-headline>
-        {lifecycleHeadline(plan)}
-      </p>
-      <dl className="kv">
-        <div>
-          <dt>命令</dt>
-          <dd className="mono" data-lifecycle-command>
-            {lifecycleHasCommand(plan) ? plan.display : "不提供命令（手动处理）"}
-          </dd>
-        </div>
-        <div>
-          <dt>权限与 PATH</dt>
-          <dd>{lifecycleScopeNote(plan)}</dd>
-        </div>
-        {plan.currentVersion && (
-          <div>
-            <dt>当前版本</dt>
-            <dd className="mono">{plan.currentVersion}</dd>
-          </div>
-        )}
-        <div>
-          <dt>官方文档</dt>
-          <dd className="mono path">{plan.docUrl}</dd>
-        </div>
-      </dl>
-
-      {/* 可用性单独一行：路径可能很长，`.kv dd` 会截断，这里必须能换行。 */}
-      <p
-        className="muted note-line path"
-        title={plan.programPath ?? ""}
-        data-lifecycle-available={plan.available ? "true" : "false"}
-      >
-        {lifecycleAvailabilityNote(plan)}
-      </p>
-
-      <ul className="notes">
-        {plan.effects.map((effect, index) => (
-          <li key={`effect-${index}`}>
-            <span className="mono strong">影响</span>
-            <span className="muted">{effect}</span>
-          </li>
-        ))}
-      </ul>
-
-      {plan.manualNote && <p className="warning note-line">{plan.manualNote}</p>}
-      {debugNote && <p className="warning note-line">{debugNote}</p>}
-
-      <details className="warning-details">
-        <summary>可能的失败原因（{plan.risks.length} 条）</summary>
-        <ul className="notes">
-          {plan.risks.map((risk, index) => (
-            <li key={`risk-${index}`}>
-              <span className="mono">风险</span>
-              <span className="muted">{risk}</span>
-            </li>
-          ))}
-        </ul>
-      </details>
-
-      <p className="muted note-line">{plan.rollback}</p>
-
-      {lifecycleHasCommand(plan) && (
-        <div className="actions">
-          <button className="btn sm" data-lifecycle-copy onClick={() => void onCopy(plan.display)}>
-            {copied === "ok" ? "已复制" : "复制命令"}
-          </button>
-          {copied === "fail" && <span className="muted">复制失败，请手动选择命令。</span>}
-        </div>
-      )}
-    </>
   );
 }

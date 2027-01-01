@@ -68,7 +68,7 @@ pub use project::{
     ProjectRequestState, ProjectScan, ProjectSourceKind, ProjectSummary,
 };
 pub use shell_integration::{ShellEvidence, ShellEvidenceKind, ShellIntegrationReport, ShellMode};
-pub use stream::{CancelFlag, Runner, StreamOutcome};
+pub use stream::{CancelFlag, Runner, StreamKind, StreamOutcome};
 pub use ui_state::UiState;
 pub use uninstall::{UninstallOutcome, UninstallPlan, UninstallResult, UninstallStatus};
 pub use update_settings::{
@@ -195,7 +195,11 @@ pub fn detect_mise() -> Result<MiseInfo, Error> {
     // 安装方式按符号链接解析后的真实路径判定：Intel 版 Homebrew 的
     // `/usr/local/bin/mise` 本身不含 Homebrew 标记，链到 Cellar 后才认得出。
     let resolved = std::path::PathBuf::from(install_method::resolved_binary_path(&binary));
-    Ok(parse::info(&resolved, version, &doctor))
+    let mut info = parse::info(&resolved, version, &doctor);
+    // GUI 启动的应用进程不读 shell 启动脚本：doctor 的 activated / shims_on_path
+    // 只反映本进程。启动脚本里已有 mise activate 时按用户终端可用补正（只读扫描）。
+    shell_integration::resolve_shell_fields(&mut info);
+    Ok(info)
 }
 
 /// 检测 mise 的安装方式，并给出证据链（M4-01）。
@@ -251,11 +255,22 @@ pub fn run_lifecycle(
     confirmed: bool,
     runner: &stream::Runner,
 ) -> Result<LifecycleResult, Error> {
+    run_lifecycle_with_progress(action, platform, confirmed, runner, &mut |_, _, _| {})
+}
+
+/// 与 [`run_lifecycle`] 相同，但把执行输出逐行回调给调用方（用于界面进度提示）。
+pub fn run_lifecycle_with_progress(
+    action: LifecycleAction,
+    platform: &str,
+    confirmed: bool,
+    runner: &stream::Runner,
+    on_line: &mut dyn FnMut(stream::StreamKind, String, bool),
+) -> Result<LifecycleResult, Error> {
     let plan = match action {
         LifecycleAction::Install => plan_mise_install(platform),
         LifecycleAction::Update => plan_mise_update()?,
     };
-    let outcome = lifecycle::execute(&plan, confirmed, runner)?;
+    let outcome = lifecycle::execute_with_progress(&plan, confirmed, runner, on_line)?;
     Ok(LifecycleResult { plan, outcome })
 }
 

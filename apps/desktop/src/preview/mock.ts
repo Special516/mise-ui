@@ -51,6 +51,7 @@ const info: MiseInfo = {
   configFiles: [CONFIG_FILE],
   ignoredConfigFiles: [],
   warnings: [
+    "new mise version 2026.12.5 available, currently on 2026.12.4",
     "mise WARN  shims are not on PATH:\n  C:\\Users\\dev\\AppData\\Local\\mise\\shims\n  C:\\Windows\\System32\n  （示例数据：真实告警是完整 PATH 列表）"
   ]
 };
@@ -1064,25 +1065,43 @@ const handlers: Record<string, MockHandler> = {
   // 示例固定为「可用」，另有一个 `available=false` 的手动分支可在这里改。
   plan_mise_install: () => delay(lifecyclePlan("install", true), 160),
   plan_mise_update: () => delay(lifecyclePlan("update", true), 160),
-  execute_lifecycle: (args) => {
+  execute_lifecycle: async (args) => {
     const action = args.action === "update" ? "update" : "install";
     const plan = lifecyclePlan(action, true);
-    return delay(
-      {
-        plan,
-        outcome: {
-          status: "succeeded",
-          exitCode: 0,
-          stdout: `${plan.display} — preview: 这是模拟输出，没有安装或更新任何东西`,
-          stderr: "",
-          durationMs: 1_800,
-          detected: true,
-          versionBefore: action === "update" ? info.version : null,
-          versionAfter: info.version
-        }
-      },
-      1_600
-    );
+    // 模拟逐行输出：带百分比的临时行让预览里的进度条走到确定态，普通行只更新最新输出行。
+    const script: Array<[number, string, boolean]> =
+      action === "update"
+        ? [
+            [180, "==> Downloading mise bottle", false],
+            [240, "mise 18%", true],
+            [240, "mise 56%", true],
+            [240, "mise 92%", true],
+            [240, "==> Pouring mise", false]
+          ]
+        : [
+            [180, "Found mise [jdx.mise]", false],
+            [240, "Downloading 45%", true],
+            [240, "Downloading 90%", true],
+            [240, "Installing mise", false]
+          ];
+    for (const [ms, line, transient] of script) {
+      await delay(undefined, ms);
+      dispatchEvent("lifecycle://progress", { stream: "stdout", line, transient });
+    }
+    await delay(undefined, 280);
+    return {
+      plan,
+      outcome: {
+        status: "succeeded",
+        exitCode: 0,
+        stdout: `${plan.display} — preview: 这是模拟输出，没有安装或更新任何东西`,
+        stderr: "",
+        durationMs: 1_800,
+        detected: true,
+        versionBefore: action === "update" ? info.version : null,
+        versionAfter: info.version
+      }
+    };
   },
   cancel_lifecycle: () => delay(false),
   "plugin:event|listen": (args) => {

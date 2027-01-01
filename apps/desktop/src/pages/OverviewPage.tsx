@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { IgnoredUpdate } from "../api";
 import type { ReadyState, UpdateState, UpgradeFocus } from "../appTypes";
 import {
@@ -18,6 +19,7 @@ import {
 } from "../viewModel";
 import { Hint } from "../components/Hint";
 import { ToolIcon } from "../components/ToolIcon";
+import { MiseUpdateDialog } from "../features/lifecycle/MiseUpdateDialog";
 import { toolDescription, useToolDescriptions } from "../features/tools/useToolDescriptions";
 
 /**
@@ -35,6 +37,7 @@ const TOOL_LIMIT = 7;
 
 export function OverviewPage({
   state,
+  platform,
   basketCount,
   pendingVerify,
   updates,
@@ -46,9 +49,11 @@ export function OverviewPage({
   onBrowseTools,
   onOpenInstalled,
   onOpenDiagnostics,
-  onOpenSettings
+  onOpenSettings,
+  onRedetect
 }: {
   state: ReadyState;
+  platform: string;
   basketCount: number;
   pendingVerify: number;
   updates: UpdateState;
@@ -62,9 +67,11 @@ export function OverviewPage({
   onOpenInstalled: () => void;
   onOpenDiagnostics: () => void;
   onOpenSettings: () => void;
+  onRedetect: () => void;
 }) {
   const { info, tools, toolsError } = state;
   const descriptions = useToolDescriptions();
+  const [miseUpdateOpen, setMiseUpdateOpen] = useState(false);
 
   const versions = tools.flatMap((tool) => tool.versions);
   const installedCount = versions.filter((version) => version.installed).length;
@@ -74,8 +81,11 @@ export function OverviewPage({
   const briefs = toolBriefs(tools, TOOL_LIMIT);
   const hiddenCount = Math.max(0, tools.length - briefs.length);
   // PATH 顺序是提示不是故障（M7-23）：它描述当前进程，GUI 启动时常由启动器造成。
+  const warningTodos = info.warnings.map(warningSummary);
+  // mise 本体有新版本：给「一键更新」按钮（弹层先出计划，确认后执行），不再只让用户去诊断页看命令。
+  const miseUpdateTodo = warningTodos.find((todo) => todo.kind === "mise-update") ?? null;
   const todos = [
-    ...info.warnings.map(warningSummary).filter((todo) => !isAdvisoryWarning(todo.kind)),
+    ...warningTodos.filter((todo) => !isAdvisoryWarning(todo.kind) && todo.kind !== "mise-update"),
     // shims 不在 PATH 是确定的问题：终端里找不到 mise 装好的命令（M7-29）。
     ...(info.shimsOnPath
       ? []
@@ -94,6 +104,7 @@ export function OverviewPage({
   // 主次分离：跨版本线只是可选提示，不计入「需要处理」的项数。
   const todoCount =
     todos.length +
+    (miseUpdateTodo ? 1 : 0) +
     (basketCount > 0 ? 1 : 0) +
     (primaryUpdates.length > 0 ? 1 : 0) +
     (toolsError ? 1 : 0);
@@ -276,6 +287,24 @@ export function OverviewPage({
             </p>
           )}
 
+          {miseUpdateTodo && (
+            <div className="todo-action" data-todo="mise-update">
+              <div className="todo-text">
+                <span className="todo-title">{miseUpdateTodo.title}</span>
+                <span className="todo-note">{miseUpdateTodo.note}</span>
+              </div>
+              <div className="todo-actions">
+                <button
+                  className="btn primary sm"
+                  data-mise-update-open
+                  onClick={() => setMiseUpdateOpen(true)}
+                >
+                  一键更新
+                </button>
+              </div>
+            </div>
+          )}
+
           {todos.length > 0 && (
             <div className="todo-list">
               {todos.map((todo) => (
@@ -328,7 +357,7 @@ export function OverviewPage({
             </div>
           )}
 
-          {(todos.length > 0 || toolsError || updateError || ignoredCount > 0) && (
+          {(todos.length > 0 || miseUpdateTodo || toolsError || updateError || ignoredCount > 0) && (
             <div className="panel-foot">
               <button className="btn sm ghost" onClick={onOpenDiagnostics}>
                 查看完整诊断 ›
@@ -403,6 +432,14 @@ export function OverviewPage({
           </dl>
         </section>
       </div>
+
+      {miseUpdateOpen && (
+        <MiseUpdateDialog
+          platform={platform}
+          onClose={() => setMiseUpdateOpen(false)}
+          onRedetect={onRedetect}
+        />
+      )}
     </>
   );
 }

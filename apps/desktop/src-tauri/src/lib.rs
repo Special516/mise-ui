@@ -789,6 +789,7 @@ struct LifecycleRunner(std::sync::Mutex<Option<mise_core::Runner>>);
 /// 失败不是 `Err`：非零退出码属于结果，原样回传（ADR-0018 / ADR-0029）。
 #[tauri::command(async)]
 fn execute_lifecycle(
+    app: AppHandle,
     lifecycle: State<'_, LifecycleRunner>,
     action: mise_core::LifecycleAction,
     platform: String,
@@ -807,7 +808,20 @@ fn execute_lifecycle(
         runner
     };
 
-    let result = mise_core::run_lifecycle(action, &platform, confirmed, &runner);
+    // 执行输出逐行推给界面：进度条只在运行时消费；`lifecycle://progress` 是新增的只读事件流。
+    let emit_app = app.clone();
+    let mut on_line = move |stream: mise_core::StreamKind, line: String, transient: bool| {
+        let _ = emit_app.emit(
+            "lifecycle://progress",
+            serde_json::json!({
+                "stream": stream.as_str(),
+                "line": line,
+                "transient": transient,
+            }),
+        );
+    };
+    let result =
+        mise_core::run_lifecycle_with_progress(action, &platform, confirmed, &runner, &mut on_line);
 
     if let Ok(mut slot) = lifecycle.0.lock() {
         *slot = None;

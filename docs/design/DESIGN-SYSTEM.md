@@ -201,6 +201,9 @@ Status: v1 生效。所有新界面、改版与修样式都必须遵守本文件
 
 计划确认用 `.overlay.center` + `.card.plan-dialog`（520px、内容区可滚）：标题写动作（「安装最新版」「切换全局默认」），正文先摆命令与写入目标，确认后才执行（ADR-0018）。
 
+- 计划详情里的「影响 / 风险」用 `.plan-cards > .plan-card`：两张独立小卡并排（`repeat(auto-fit, minmax(190px, 1fr))`），`.plan-card-head` 放 `.plan-card-title` 与 `.plan-card-count`，条目用 `.plan-card-list` 无序列表（4px 圆点），**不在每条前重复「影响 / 风险」标签，也不把风险折叠起来**；回滚与手动说明留在卡片下方。
+- 执行中的进度用 `.lifecycle-progress`：`.lifecycle-progress-head` 写「正在执行 命令」+ 右侧等宽百分比；`.lifecycle-bar` 在能解析出百分比（输出里的 `42%` 或 `12.4/141.3 MB` 字节对）时确定填充，否则加 `.is-indeterminate` 显示流动条；`.lifecycle-progress-line` 只显示最新一行输出（单行省略）。进度来自 `lifecycle://progress` 事件，解析失败不得阻塞执行或结果展示。
+
 ### 概览页（面板与统计条）
 
 概览按「我有什么 → 要处理什么 → 环境是什么」排序，三段各用一个 `.panel`（`--card` + 1px 边框 + `--radius-lg` + 20px 内边距，纵向 flex）。
@@ -380,7 +383,8 @@ Status: v1 生效。所有新界面、改版与修样式都必须遵守本文件
   - 组件：`apps/desktop/src/components/Hint.tsx`；`aria-describedby` 关联气泡，读屏在聚焦时读到同一段文字。
   - **判定标准**：如果一句话删掉后用户仍能完成当前操作，它就该进提示，而不是留在正文。
 - 错误：`.error-text`（等宽、低饱和错误底板，可换行）。
-- 警告：`.warning` 文本色，不加大色块。
+- 失败 / 取消结果：`.outcome-alert`（`--destructive-surface` 混合 `--destructive` 的红底警告框 + 左侧 3px 红条，正文 13px medium `--foreground`）；用于生命周期安装/更新的失败与取消结果，必须比普通正文更醒目，不再只写成一行灰黑粗体。
+- 警告：`.warning` 文本色，不加大色块（`.outcome-alert` 是失败/取消结果的专门例外，不用于一般提示）。
 - 说明：`.note-line`（12px muted），跟在操作后面解释后果。**只用于「这一步做完会发生什么」，不用于免责。**
 - 列表：`.notes` 用分隔行，不再用「输入框式」盒子。
 - 空状态：`.basket-empty`（虚线边框 + 一句原因 + 一个出口动作）。

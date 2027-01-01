@@ -637,6 +637,17 @@
             </div>
             <p class="error-text">清单草稿已损坏：unexpected end of JSON input</p>
             <p class="warning" style="margin-top: 16px">有 2 个版本没有安装路径：可能未安装，或 mise 未报告该字段。</p>
+            <p class="outcome-alert" style="margin-top: 16px">
+              已取消 · 退出码未报告 · 用时 9.4s；更新已中止，未确认版本变化。
+            </p>
+            <div class="lifecycle-progress" style="margin-top: 16px">
+              <div class="lifecycle-progress-head">
+                <span class="strong">正在执行 <span class="mono">brew upgrade mise</span>…</span>
+                <span class="lifecycle-progress-percent">56%</span>
+              </div>
+              <div class="lifecycle-bar" style="margin-top: 8px"><span style="width: 56%"></span></div>
+              <p class="lifecycle-progress-line mono">mise 56%</p>
+            </div>
             <div class="basket-empty" style="margin-top: 16px">
               <b>安装清单还是空的</b>
               <p>在工具页点「加入清单」；这里只保存选择，不会立刻安装。</p>
@@ -791,6 +802,42 @@
             <p class="note-line" style="margin-top: 16px">
               一行一个问题：标签 + 值 + 一句后果 + 至多一个动作。静态问题行用
               <code>.todo-list.is-static</code>，整行不可点。
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <span class="card-kicker">plan-cards · plan-card</span>
+                <h2>计划的影响与风险</h2>
+              </div>
+              <span class="pill out">计划弹层</span>
+            </div>
+            <div class="plan-cards" style="margin-top: 0">
+              <section class="plan-card">
+                <div class="plan-card-head">
+                  <span class="plan-card-title">影响</span>
+                  <span class="plan-card-count">3 项</span>
+                </div>
+                <ul class="plan-card-list">
+                  <li>只更新 mise 自身（Homebrew）；已安装的工具版本不变</li>
+                  <li>更新的是当前 PATH 上被检测到的那个 mise</li>
+                  <li>不改 mise 的配置文件 config.toml</li>
+                </ul>
+              </section>
+              <section class="plan-card">
+                <div class="plan-card-head">
+                  <span class="plan-card-title">风险</span>
+                  <span class="plan-card-count">2 项</span>
+                </div>
+                <ul class="plan-card-list">
+                  <li>网络不可达（GitHub / 包管理器源）时更新会失败</li>
+                  <li>更新后需要重新检测才能看到新版本</li>
+                </ul>
+              </section>
+            </div>
+            <p class="note-line">
+              影响与风险各成一张小卡：标题只写一次，条目用无序列点逐条列出，不再每条重复标签或藏在折叠里。
             </p>
           </div>
 

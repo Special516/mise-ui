@@ -92,6 +92,8 @@ import {
   lifecycleHasCommand,
   lifecycleHeadline,
   lifecycleOutcomeNote,
+  applyLifecycleProgress,
+  parseLifecycleProgress,
   lifecycleScopeNote,
   methodNote,
   needsEditionChoice,
@@ -337,6 +339,7 @@ test("warningSummary 把已知告警翻成结论 + 后果", () => {
   assert.equal(update.kind, "mise-update");
   assert.equal(update.title, "mise 有新版本 2026.12.5");
   assert.ok(update.note.includes("2026.12.4"));
+  assert.ok(update.note.includes("一键更新"));
 
   const path = warningSummary(
     "mise tool paths are not first in PATH. These paths take precedence:\nC:\\a\\bin\nC:\\b\\bin\nC:\\c\\bin"
@@ -380,7 +383,8 @@ test("environmentIssues 只收确定的问题，并把动作指向对应证据",
   assert.deepEqual(issues.map((issue) => issue.target), ["shell", "update", "warnings"]);
   assert.equal(issues[0].title, "shell 未生效");
   assert.equal(issues[0].action, "查看修复");
-  assert.match(issues[1].note, /更新方式/);
+  assert.equal(issues[1].action, "一键更新");
+  assert.match(issues[1].note, /只更新 mise 本身/);
   assert.equal(issues[2].action, "查看告警");
 });
 
@@ -1876,6 +1880,21 @@ test("shell evidence kinds have their own labels so sources stay distinguishable
   assert.equal(SHELL_EVIDENCE_KIND_LABEL.shimsOnPath, "shims 字段");
   assert.equal(SHELL_EVIDENCE_KIND_LABEL.shimsPath, "paths 对照");
   assert.equal(SHELL_EVIDENCE_KIND_LABEL.shellName, "shell 名");
+  assert.equal(SHELL_EVIDENCE_KIND_LABEL.profile, "shell 配置");
+});
+
+test("shellEvidenceSummary counts a shell profile hook as its own evidence", () => {
+  const summary = shellEvidenceSummary({
+    shell: "/bin/zsh",
+    mode: "activated",
+    evidence: [
+      { kind: "activated", detail: "activated = false：本应用进程没有继承终端里的 mise shell 钩子" },
+      { kind: "profile", detail: "shell 启动脚本 ~/.zshrc 第 96 行包含 mise activate" }
+    ]
+  });
+  assert.match(summary, /共 2 条证据/);
+  assert.match(summary, /shell 配置 1/);
+  assert.match(summary, /结论为 activate 已启用/);
 });
 
 test("shellEvidenceSummary counts evidence kinds and repeats the conclusion", () => {
@@ -2117,6 +2136,38 @@ test("cancelled lifecycle runs are reported as cancelled, not failed", () => {
   assert.match(text, /已取消/);
   assert.doesNotMatch(text, /失败/);
   assert.match(text, /退出码未报告/);
+});
+
+test("lifecycle progress parses percent and byte lines and keeps the last percent", () => {
+  assert.deepEqual(parseLifecycleProgress("mise 42%"), { percent: 42, text: "mise 42%" });
+  assert.equal(parseLifecycleProgress("   "), null);
+  assert.equal(parseLifecycleProgress("12.4/141.3 MB · 116 kB/s")?.percent, 9);
+  assert.equal(parseLifecycleProgress("==> Pouring mise")?.percent, null);
+  assert.equal(parseLifecycleProgress("mise 250%")?.percent, 100);
+
+  const merged = applyLifecycleProgress({ percent: 42, text: "mise 42%" }, "==> Pouring mise");
+  assert.deepEqual(merged, { percent: 42, text: "==> Pouring mise" });
+  assert.equal(applyLifecycleProgress(null, "  "), null);
+
+  const ansi = parseLifecycleProgress("\u001b[32m下载 75%\u001b[0m");
+  assert.equal(ansi?.percent, 75);
+  assert.equal(ansi?.text, "下载 75%");
+});
+
+test("cancelled and failed lifecycle outcomes are not misread as already up to date", () => {
+  const cancelled = lifecycleOutcomeNote(
+    "update",
+    lifecycleOutcomeOf({ status: "cancelled", exitCode: null, versionAfter: "2026.12.4 windows-x64" })
+  );
+  assert.match(cancelled, /更新已中止/);
+  assert.doesNotMatch(cancelled, /可能已是最新/);
+
+  const failed = lifecycleOutcomeNote(
+    "update",
+    lifecycleOutcomeOf({ status: "failed", exitCode: 1, versionAfter: "2026.12.4 windows-x64" })
+  );
+  assert.match(failed, /更新失败/);
+  assert.doesNotMatch(failed, /可能已是最新/);
 });
 
 test("debug override is called out so a missing mise is not read as a failed install", () => {

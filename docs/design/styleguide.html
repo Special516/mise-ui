@@ -758,6 +758,9 @@ code {
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: var(--space-3);
   align-items: stretch;
+  /* 概览顶层是「已安装工具」面板 + 本双栏两段，不是 .panel-stack 的直接子项，
+     所以这里自己补上两段之间的间距（与 .panel-stack 同为 --space-3）。 */
+  margin-top: var(--space-3);
 }
 
 .panel {
@@ -1467,6 +1470,21 @@ td.path,
   font-size: var(--text-xs);
   line-height: var(--leading-snug);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 生命周期结果警示：失败与取消都用红底警告框，和普通成功结果的灰黑文字区分开。 */
+.outcome-alert {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid color-mix(in oklch, var(--destructive) 36%, transparent);
+  border-left: 3px solid var(--destructive);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--destructive-surface) 78%, var(--destructive) 22%);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-relaxed);
   overflow-wrap: anywhere;
 }
 
@@ -2398,6 +2416,134 @@ td.path,
   max-height: calc(100vh - var(--space-8));
   margin: 0;
   overflow-y: auto;
+}
+
+/* 安装/更新执行中的进度提示：能解析出百分比时确定填充，否则显示流动条。 */
+.lifecycle-progress {
+  margin-bottom: var(--space-3);
+}
+
+.lifecycle-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.lifecycle-progress-percent {
+  flex: none;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.lifecycle-bar {
+  height: 6px;
+  margin-top: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  overflow: hidden;
+}
+
+.lifecycle-bar > span {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  transition: width var(--duration-base) var(--ease-out);
+}
+
+.lifecycle-bar.is-indeterminate > span {
+  animation: lifecycle-indeterminate 1.25s ease-in-out infinite;
+}
+
+@keyframes lifecycle-indeterminate {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.lifecycle-progress-line {
+  margin-top: var(--space-2);
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 计划里的「影响 / 风险」两张小卡：各成一块、标题只写一次，条目用无序列表。 */
+.plan-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.plan-card {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+}
+
+.plan-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.plan-card-title {
+  color: var(--foreground);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.plan-card-count {
+  color: var(--faint);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-card-list li {
+  position: relative;
+  padding-left: var(--space-3);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
+  overflow-wrap: anywhere;
+}
+
+.plan-card-list li::before {
+  content: "";
+  position: absolute;
+  top: 0.62em;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
 }
 
 .field {
@@ -4132,6 +4278,17 @@ td.path,
             </div>
             <p class="error-text">清单草稿已损坏：unexpected end of JSON input</p>
             <p class="warning" style="margin-top: 16px">有 2 个版本没有安装路径：可能未安装，或 mise 未报告该字段。</p>
+            <p class="outcome-alert" style="margin-top: 16px">
+              已取消 · 退出码未报告 · 用时 9.4s；更新已中止，未确认版本变化。
+            </p>
+            <div class="lifecycle-progress" style="margin-top: 16px">
+              <div class="lifecycle-progress-head">
+                <span class="strong">正在执行 <span class="mono">brew upgrade mise</span>…</span>
+                <span class="lifecycle-progress-percent">56%</span>
+              </div>
+              <div class="lifecycle-bar" style="margin-top: 8px"><span style="width: 56%"></span></div>
+              <p class="lifecycle-progress-line mono">mise 56%</p>
+            </div>
             <div class="basket-empty" style="margin-top: 16px">
               <b>安装清单还是空的</b>
               <p>在工具页点「加入清单」；这里只保存选择，不会立刻安装。</p>
@@ -4286,6 +4443,42 @@ td.path,
             <p class="note-line" style="margin-top: 16px">
               一行一个问题：标签 + 值 + 一句后果 + 至多一个动作。静态问题行用
               <code>.todo-list.is-static</code>，整行不可点。
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <span class="card-kicker">plan-cards · plan-card</span>
+                <h2>计划的影响与风险</h2>
+              </div>
+              <span class="pill out">计划弹层</span>
+            </div>
+            <div class="plan-cards" style="margin-top: 0">
+              <section class="plan-card">
+                <div class="plan-card-head">
+                  <span class="plan-card-title">影响</span>
+                  <span class="plan-card-count">3 项</span>
+                </div>
+                <ul class="plan-card-list">
+                  <li>只更新 mise 自身（Homebrew）；已安装的工具版本不变</li>
+                  <li>更新的是当前 PATH 上被检测到的那个 mise</li>
+                  <li>不改 mise 的配置文件 config.toml</li>
+                </ul>
+              </section>
+              <section class="plan-card">
+                <div class="plan-card-head">
+                  <span class="plan-card-title">风险</span>
+                  <span class="plan-card-count">2 项</span>
+                </div>
+                <ul class="plan-card-list">
+                  <li>网络不可达（GitHub / 包管理器源）时更新会失败</li>
+                  <li>更新后需要重新检测才能看到新版本</li>
+                </ul>
+              </section>
+            </div>
+            <p class="note-line">
+              影响与风险各成一张小卡：标题只写一次，条目用无序列点逐条列出，不再每条重复标签或藏在折叠里。
             </p>
           </div>
 

@@ -371,9 +371,10 @@ plan_mise_install(platform)            plan_mise_update()
 
 execute_lifecycle(action, platform, confirmed)   cancel_lifecycle()
   命令层重新出计划（不信任前端命令）              runner.cancel() → taskkill /T /F
-  → execute(plan, confirmed, runner)
+  → run_lifecycle_with_progress(..., on_line)
      未确认 / 手动策略 / 程序已消失 → InvalidArgument（零执行）
-     → run_streaming(...) → 重新 detect_mise()
+     → run_streaming(..., on_line) → 逐行 emit lifecycle://progress
+     → 重新 detect_mise()
      → LifecycleOutcome { status, exit_code, stdout, stderr, duration_ms,
                           detected, version_before, version_after }
 ```
@@ -386,6 +387,7 @@ execute_lifecycle(action, platform, confirmed)   cancel_lifecycle()
 - **执行后必须复检**：安装后 `detected = false` 是正常现象（WinGet 写的是用户 PATH 注册表，
   当前进程不刷新），界面写「重启应用或新开终端」，不写「安装成功」。
 - **安装入口只在缺失态出现**：首启检测步骤与缺失态卡片；已装 mise 时诊断页只有更新卡片（ADR-0020）。
+- **进度事件**：执行中每一行输出通过 `lifecycle://progress` 推给前端（`{ stream, line, transient }`）；前端只在 `running` 状态消费，能解析百分比就显示确定进度，否则显示流动条，最新输出行只是提示，解析失败不影响结果（ADR-0059）。
 - **按需探测**：计划与探测都由用户点击触发，不在启动或页面加载时运行。
 - **不执行远程脚本**：Linux 的 `curl … | sh` 只作可复制文本；Windows 上会真实执行的只有 WinGet 命令与一键安装（见下节）。
 
@@ -584,7 +586,7 @@ crates/
     src/presets.json       内置组合数据
     src/project.rs         项目配置解析与四态
     src/install_method.rs  安装方式证据链
-    src/shell_integration.rs  shell 四态
+    src/shell_integration.rs  shell 四态 + shell 启动脚本只读扫描（ADR-0057）
     src/lifecycle.rs       mise 自身安装/更新
     src/mise_install.rs    一键安装（GitHub zip + SHA-256 + PATH）
     src/history.rs         操作历史（SQLite）

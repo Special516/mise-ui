@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::binary;
 use crate::install_method::InstallMethodKind;
 use crate::model::InstallMethod;
-use crate::stream::{Runner, StreamOutcome};
+use crate::stream::{Runner, StreamKind, StreamOutcome};
 use crate::Error;
 
 /// 安装还是更新。两者共用同一套计划/确认/执行语义，只是分派规则不同。
@@ -565,6 +565,19 @@ pub fn execute(
     execute_with(plan, confirmed, &|name| live_program(name), runner)
 }
 
+/// 与 [`execute`] 相同，但把执行输出逐行回调给调用方（界面进度条 / 最新输出行）。
+///
+/// 回调参数与 [`crate::stream::run_streaming`] 一致：`(流, 行文本, 是否临时进度行)`。
+/// 不改变执行语义：确认前拒绝、执行前重新探测、取消不算失败。
+pub fn execute_with_progress(
+    plan: &LifecyclePlan,
+    confirmed: bool,
+    runner: &Runner,
+    on_line: &mut dyn FnMut(StreamKind, String, bool),
+) -> Result<LifecycleOutcome, Error> {
+    execute_with_stream(plan, confirmed, &|name| live_program(name), runner, on_line)
+}
+
 fn live_program(name: &str) -> Option<PathBuf> {
     if name == "mise" {
         // 自更新要更新「本应用实际在用的那个 mise」：优先尊重调试覆盖变量。
@@ -580,6 +593,16 @@ fn execute_with(
     confirmed: bool,
     probe: &dyn Fn(&str) -> Option<PathBuf>,
     runner: &Runner,
+) -> Result<LifecycleOutcome, Error> {
+    execute_with_stream(plan, confirmed, probe, runner, &mut |_, _, _| {})
+}
+
+fn execute_with_stream(
+    plan: &LifecyclePlan,
+    confirmed: bool,
+    probe: &dyn Fn(&str) -> Option<PathBuf>,
+    runner: &Runner,
+    on_line: &mut dyn FnMut(StreamKind, String, bool),
 ) -> Result<LifecycleOutcome, Error> {
     // 计划先行：没有确认就不执行（ADR-0018 的同一原则）。
     if !confirmed {
@@ -607,19 +630,18 @@ fn execute_with(
 
     let version_before = detect_version();
     let started = Instant::now();
-    let outcome =
-        match crate::stream::run_streaming(runner, &binary_path, &plan.args, &mut |_, _, _| {}) {
-            Ok(outcome) => outcome,
-            Err(Error::Cancelled { .. }) => StreamOutcome {
-                success: false,
-                cancelled: true,
-                exit_code: None,
-                stdout_tail: String::new(),
-                stderr_tail: String::new(),
-                duration_ms: 0,
-            },
-            Err(error) => return Err(error),
-        };
+    let outcome = match crate::stream::run_streaming(runner, &binary_path, &plan.args, on_line) {
+        Ok(outcome) => outcome,
+        Err(Error::Cancelled { .. }) => StreamOutcome {
+            success: false,
+            cancelled: true,
+            exit_code: None,
+            stdout_tail: String::new(),
+            stderr_tail: String::new(),
+            duration_ms: 0,
+        },
+        Err(error) => return Err(error),
+    };
     let duration_ms = started.elapsed().as_millis() as u64;
     let version_after = detect_version();
 
@@ -1088,6 +1110,47 @@ mod tests {
         assert_eq!(Platform::parse("linux"), Platform::Linux);
         assert_eq!(Platform::parse("freebsd"), Platform::Unknown);
         assert_eq!(Platform::parse(""), Platform::Unknown);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn execute_with_progress_streams_output_lines() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("execute-progress");
+        let stub = dir.join("stub.sh");
+        fs::write(
+            &stub,
+            "#!/bin/sh\necho 'step one'\necho 'progress 42%' >&2\nexit 0\n",
+        )
+        .expect("write stub");
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+
+        let plan = plan_update(
+            InstallMethodKind::Standalone,
+            true,
+            None,
+            &probe_with(false, false, false, true),
+            false,
+        );
+        let runner = Runner::new();
+        let mut lines: Vec<(StreamKind, String)> = Vec::new();
+        let outcome = execute_with_stream(
+            &plan,
+            true,
+            &|_| Some(stub.clone()),
+            &runner,
+            &mut |stream, line, _transient| lines.push((stream, line)),
+        )
+        .expect("stub should run");
+        assert_eq!(outcome.status, LifecycleStatus::Succeeded);
+        assert!(lines
+            .iter()
+            .any(|(stream, line)| *stream == StreamKind::Stdout && line == "step one"));
+        assert!(lines
+            .iter()
+            .any(|(stream, line)| *stream == StreamKind::Stderr && line.contains("42%")));
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

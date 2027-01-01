@@ -17,6 +17,7 @@ import {
 } from "../api";
 import { Hint } from "../components/Hint";
 import { LifecycleGuide } from "../features/lifecycle/LifecycleGuide";
+import { MiseUpdateDialog } from "../features/lifecycle/MiseUpdateDialog";
 import { AppUpdateCard } from "../features/updater/AppUpdateCard";
 import type { ReadyState, UpdateState, UpgradeFocus } from "../appTypes";
 import {
@@ -127,6 +128,7 @@ export function DiagnosticsPage({
   const [exported, setExported] = useState<HistoryExport | null>(null);
   const [historyActionError, setHistoryActionError] = useState<string | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
+  const [miseUpdateOpen, setMiseUpdateOpen] = useState(false);
   const [revealError, setRevealError] = useState<string | null>(null);
   const [pathFix, setPathFix] = useState<"idle" | "confirm" | "busy" | "done">("idle");
   const [pathFixNote, setPathFixNote] = useState<string | null>(null);
@@ -308,7 +310,9 @@ export function DiagnosticsPage({
                 <button
                   className="btn sm ghost"
                   data-issue-action={issue.target}
-                  onClick={() => focusIssue(issue.target)}
+                  onClick={() =>
+                    issue.target === "update" ? setMiseUpdateOpen(true) : focusIssue(issue.target)
+                  }
                 >
                   {issue.action}
                 </button>
@@ -333,7 +337,7 @@ export function DiagnosticsPage({
           </div>
           <Hint label="关于这一页">
             本页只读：不写 mise 配置、不改 shell profile。检查与更新只在你点击后执行；
-            证据来自 mise 对本应用进程环境的观察。
+            证据来自 mise 对本应用进程环境的观察，以及 shell 启动脚本的只读扫描。
           </Hint>
         </header>
 
@@ -441,7 +445,7 @@ export function DiagnosticsPage({
                     <dd>{shellNameValue(info.shell)}</dd>
                   </div>
                   <div>
-                    <dt>activate（doctor）</dt>
+                    <dt>activate</dt>
                     <dd>{info.activated ? "已启用" : "未启用"}</dd>
                   </div>
                   <div>
@@ -506,7 +510,7 @@ export function DiagnosticsPage({
                   </div>
                 )}
                 <p className="muted note-line">
-                  结论来自 mise doctor 对本应用进程环境的观察，你的终端可能不同。
+                  结论来自 mise doctor 对应用进程环境的观察与 shell 启动脚本扫描；你的终端环境可能与此不同。
                 </p>
               </>
             )}
@@ -872,6 +876,14 @@ export function DiagnosticsPage({
           </>
         )}
       </section>
+
+      {miseUpdateOpen && (
+        <MiseUpdateDialog
+          platform={platform}
+          onClose={() => setMiseUpdateOpen(false)}
+          onRedetect={onRedetect}
+        />
+      )}
     </div>
   );
 }

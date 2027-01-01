@@ -64,6 +64,20 @@ pub enum ShellEvidenceKind {
     ShimsPath,
     /// `doctor.shell.name`。
     ShellName,
+    /// shell 启动脚本（`~/.zshrc` 等）里的 `mise activate` 行（只读扫描）。
+    Profile,
+}
+
+/// shell 启动脚本里找到的 `mise activate` 钩子（只读扫描结果，不执行脚本）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellProfileHook {
+    /// 展示用路径：家目录显示成 `~`。
+    pub file: String,
+    /// 1-based 行号。
+    pub line: usize,
+    /// 去掉首尾空白后的原始行。
+    pub command: String,
 }
 
 /// 一条证据：来源 + 观察到的具体事实。
@@ -109,6 +123,8 @@ pub struct ShellFacts<'a> {
     pub shims_dir: Option<&'a str>,
     /// `doctor.paths`。
     pub paths: &'a [String],
+    /// 用户 shell 启动脚本里的 `mise activate` 钩子（只读扫描，可选）。
+    pub profile_hook: Option<&'a ShellProfileHook>,
 }
 
 /// `paths` 与 shims 目录的对照结果；`None` 表示无法对照（缺目录或缺列表）。
@@ -125,7 +141,8 @@ pub fn detect(facts: ShellFacts<'_>) -> ShellIntegrationReport {
     let shell = normalize_shell(facts.shell_name);
     let mut evidence = Vec::new();
 
-    // 1) activate 状态：这是唯一能证明「shell 钩子生效」的直接证据。
+    // 1) activate 状态：doctor 看到的是运行 mise 的那个进程（GUI 应用从启动器
+    //    继承环境，不读 shell 启动脚本），因此它报 false 只代表本应用进程。
     match facts.activated {
         Some(true) => evidence.push(ShellEvidence::new(
             ShellEvidenceKind::Activated,
@@ -133,12 +150,28 @@ pub fn detect(facts: ShellFacts<'_>) -> ShellIntegrationReport {
         )),
         Some(false) => evidence.push(ShellEvidence::new(
             ShellEvidenceKind::Activated,
-            "activated = false：doctor 没有检测到 mise 的 shell 钩子",
+            if facts.profile_hook.is_some() {
+                "activated = false：本应用进程没有继承终端里的 mise shell 钩子"
+            } else {
+                "activated = false：doctor 没有检测到 mise 的 shell 钩子"
+            },
         )),
         None => evidence.push(ShellEvidence::new(
             ShellEvidenceKind::Activated,
             "doctor 没有报告 activated 字段，无法判断 shell 钩子是否生效",
         )),
+    }
+
+    // 1.5) shell 启动脚本里的 activate 钩子：GUI 启动的应用进程不读 profile，
+    //      但用户的终端会读；只读扫描文件，不执行任何脚本。
+    if let Some(hook) = facts.profile_hook {
+        evidence.push(ShellEvidence::new(
+            ShellEvidenceKind::Profile,
+            format!(
+                "shell 启动脚本 {} 第 {} 行包含 mise activate：打开终端会启用 mise（本应用进程不读取 shell 启动脚本）",
+                hook.file, hook.line
+            ),
+        ));
     }
 
     // 2) shims_on_path 字段。
@@ -221,13 +254,21 @@ pub fn detect(facts: ShellFacts<'_>) -> ShellIntegrationReport {
         ));
     }
 
-    let mode = match (facts.activated, effective_shims) {
-        (Some(true), _) => ShellMode::Activated,
-        // 冲突只影响依赖 shims 的结论；ShellMode::Activated 由 activated 独立支撑。
-        (Some(false), Some(_)) if conflict => ShellMode::Unknown,
-        (Some(false), Some(true)) => ShellMode::ShimsOnly,
-        (Some(false), Some(false)) => ShellMode::Neither,
-        _ => ShellMode::Unknown,
+    let profile_hook_present = facts.profile_hook.is_some();
+    let mode = if facts.activated == Some(true) {
+        ShellMode::Activated
+    } else if profile_hook_present {
+        // 终端启动脚本里有 activate：用户的终端会启用钩子并把 shims 放进 PATH，
+        // 不与本应用进程的 PATH 快照混为一谈。
+        ShellMode::Activated
+    } else {
+        match (facts.activated, effective_shims) {
+            // 冲突只影响依赖 shims 的结论；ShellMode::Activated 由 activated 独立支撑。
+            (Some(false), Some(_)) if conflict => ShellMode::Unknown,
+            (Some(false), Some(true)) => ShellMode::ShimsOnly,
+            (Some(false), Some(false)) => ShellMode::Neither,
+            _ => ShellMode::Unknown,
+        }
     };
 
     ShellIntegrationReport {
@@ -247,12 +288,21 @@ pub fn detect_current() -> Result<ShellIntegrationReport, Error> {
         context: "mise doctor --json".to_string(),
         message: error.to_string(),
     })?;
-    Ok(detect_from_doctor(&doctor))
+    let hook = find_profile_hook(doctor_shell_name(&doctor));
+    Ok(detect_from_doctor_with_hook(&doctor, hook.as_ref()))
 }
 
 /// 从 doctor 的 JSON 取事实。字段一律按「有就用、没有就 `None`」处理，
 /// 不用 `bool` 默认值把「没观察到」伪装成「观察到 false」。
 pub fn detect_from_doctor(doctor: &Value) -> ShellIntegrationReport {
+    detect_from_doctor_with_hook(doctor, None)
+}
+
+/// 与 [`detect_from_doctor`] 相同，但额外带入 shell 启动脚本扫描结果。
+pub fn detect_from_doctor_with_hook(
+    doctor: &Value,
+    hook: Option<&ShellProfileHook>,
+) -> ShellIntegrationReport {
     let paths: Vec<String> = doctor
         .pointer("/paths")
         .and_then(Value::as_array)
@@ -271,7 +321,204 @@ pub fn detect_from_doctor(doctor: &Value) -> ShellIntegrationReport {
         shims_on_path: doctor.pointer("/shims_on_path").and_then(Value::as_bool),
         shims_dir: doctor.pointer("/dirs/shims").and_then(Value::as_str),
         paths: &paths,
+        profile_hook: hook,
     })
+}
+
+fn doctor_shell_name(doctor: &Value) -> Option<&str> {
+    doctor.pointer("/shell/name").and_then(Value::as_str)
+}
+
+/// 用 shell 启动脚本补齐 `MiseInfo` 的 shell 字段（只读）。
+///
+/// 从 Finder / 启动器打开的 GUI 应用不读 shell 启动脚本，`mise doctor` 看到的是
+/// 应用进程的环境：`activated = false`、shims 也不在进程 PATH。若启动脚本里已有
+/// 未注释的 `mise activate`，用户的终端启动时会启用 activate（并把 shims 放进
+/// PATH），因此这里按「用户终端可用」改写两个字段，避免概览把已配置的终端显示成
+/// 「未激活」并给出错误的 shims 待办。doctor 的原始观察仍作为诊断页证据保留。
+pub fn resolve_shell_fields(info: &mut crate::MiseInfo) {
+    if info.activated {
+        return;
+    }
+    let hook = find_profile_hook(info.shell.as_deref());
+    apply_shell_fields(info, hook.as_ref());
+}
+
+fn apply_shell_fields(info: &mut crate::MiseInfo, hook: Option<&ShellProfileHook>) {
+    if info.activated || hook.is_none() {
+        return;
+    }
+    info.activated = true;
+    info.shims_on_path = true;
+}
+
+/// 只读扫描当前用户的 shell 启动脚本，找第一处未注释的 `mise activate`。
+///
+/// `shell_hint` 来自 doctor 的 shell 名（如 `/bin/zsh`）；缺失或 `(unknown)` 时
+/// 回退到 `$SHELL`（launchd 启动的 GUI 应用也拿得到），仍识别不出时扫描全部常见 shell。
+/// 不改任何文件、不执行任何脚本、不联网。
+pub fn find_profile_hook(shell_hint: Option<&str>) -> Option<ShellProfileHook> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|value| !value.is_empty())?;
+    let home = std::path::PathBuf::from(home);
+    let hint = resolve_shell_hint(shell_hint).unwrap_or_default();
+    find_profile_hook_in(&home, Some(hint.as_str()))
+}
+
+fn resolve_shell_hint(shell_hint: Option<&str>) -> Option<String> {
+    let from_doctor = shell_hint
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .filter(|name| !name.eq_ignore_ascii_case("(unknown)"))
+        .filter(|name| !name.eq_ignore_ascii_case("unknown"));
+    if let Some(name) = from_doctor {
+        return Some(name.to_string());
+    }
+    std::env::var("SHELL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellFamily {
+    Zsh,
+    Bash,
+    Fish,
+    Pwsh,
+}
+
+/// 指定 `home` 与 shell 名的扫描实现（单测用，不碰真实环境）。
+pub fn find_profile_hook_in(
+    home: &std::path::Path,
+    shell_hint: Option<&str>,
+) -> Option<ShellProfileHook> {
+    for family in profile_families(shell_hint) {
+        for path in family_profile_files(home, family) {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if let Some((line, command)) = find_hook_in_text(&text) {
+                return Some(ShellProfileHook {
+                    file: display_profile_path(&path, home),
+                    line,
+                    command,
+                });
+            }
+        }
+    }
+    None
+}
+
+fn profile_families(shell_hint: Option<&str>) -> Vec<ShellFamily> {
+    let name = shell_hint.unwrap_or_default().trim().to_lowercase();
+    if !name.is_empty() {
+        if name.contains("zsh") {
+            return vec![ShellFamily::Zsh];
+        }
+        if name.contains("fish") {
+            return vec![ShellFamily::Fish];
+        }
+        if name.contains("pwsh") || name.contains("powershell") {
+            return vec![ShellFamily::Pwsh];
+        }
+        if name.contains("bash") || name == "sh" || name.ends_with("/sh") {
+            return vec![ShellFamily::Bash];
+        }
+    }
+    // 识别不出 shell 时按平台常见顺序扫描全部，证据会写明命中的文件与行号。
+    if cfg!(windows) {
+        vec![
+            ShellFamily::Pwsh,
+            ShellFamily::Bash,
+            ShellFamily::Zsh,
+            ShellFamily::Fish,
+        ]
+    } else {
+        vec![
+            ShellFamily::Zsh,
+            ShellFamily::Bash,
+            ShellFamily::Fish,
+            ShellFamily::Pwsh,
+        ]
+    }
+}
+
+fn family_profile_files(home: &std::path::Path, family: ShellFamily) -> Vec<std::path::PathBuf> {
+    match family {
+        ShellFamily::Zsh => [".zshenv", ".zprofile", ".zshrc", ".zlogin"]
+            .iter()
+            .map(|name| home.join(name))
+            .collect(),
+        ShellFamily::Bash => [".bashrc", ".bash_profile", ".bash_login", ".profile"]
+            .iter()
+            .map(|name| home.join(name))
+            .collect(),
+        ShellFamily::Fish => vec![home.join(".config").join("fish").join("config.fish")],
+        ShellFamily::Pwsh => {
+            let documents = home.join("Documents");
+            vec![
+                documents
+                    .join("PowerShell")
+                    .join("Microsoft.PowerShell_profile.ps1"),
+                documents.join("PowerShell").join("profile.ps1"),
+                documents
+                    .join("WindowsPowerShell")
+                    .join("Microsoft.PowerShell_profile.ps1"),
+                documents.join("WindowsPowerShell").join("profile.ps1"),
+            ]
+        }
+    }
+}
+
+fn display_profile_path(path: &std::path::Path, home: &std::path::Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// 找第一处未注释的 `mise activate` 行（1-based 行号 + 去首尾空白的原文）。
+pub fn find_hook_in_text(text: &str) -> Option<(usize, String)> {
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if contains_mise_activate(line) {
+            return Some((index + 1, line.to_string()));
+        }
+    }
+    None
+}
+
+/// 行内是否出现 `mise activate`（允许绝对路径、`eval "$(...)"`、`| source` 等写法）。
+fn contains_mise_activate(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut from = 0;
+    while let Some(offset) = line[from..].find("mise") {
+        let start = from + offset;
+        let end = start + 4;
+        let boundary_before = start == 0 || !is_word_byte(bytes[start - 1]);
+        let rest = line[end..].trim_start_matches([' ', '\t']);
+        if boundary_before
+            && rest.len() >= "activate".len()
+            && rest.starts_with("activate")
+            && rest["activate".len()..]
+                .as_bytes()
+                .first()
+                .map_or(true, |byte| !is_word_byte(*byte))
+        {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
 }
 
 fn check_shims_path(shims_dir: Option<&str>, paths: &[String]) -> PathCheck {
@@ -326,6 +573,7 @@ mod tests {
             shims_on_path,
             shims_dir,
             paths,
+            profile_hook: None,
         }
     }
 
@@ -539,5 +787,152 @@ mod tests {
         ));
         assert_eq!(report.mode, ShellMode::ShimsOnly);
         assert!(details(&report).contains("没有报告 paths 列表"));
+    }
+
+    #[test]
+    fn profile_hook_without_process_activation_concludes_activated() {
+        let hook = ShellProfileHook {
+            file: "~/.zshrc".to_string(),
+            line: 96,
+            command: "eval \"$(/usr/local/bin/mise activate zsh)\"".to_string(),
+        };
+        let report = detect(ShellFacts {
+            shell_name: Some("/bin/zsh"),
+            activated: Some(false),
+            shims_on_path: Some(false),
+            shims_dir: Some("/home/dev/.local/share/mise/shims"),
+            paths: &["/usr/bin".to_string()],
+            profile_hook: Some(&hook),
+        });
+        assert_eq!(report.mode, ShellMode::Activated);
+        assert!(kinds(&report).contains(&ShellEvidenceKind::Profile));
+        let text = details(&report);
+        assert!(text.contains("本应用进程没有继承"));
+        assert!(text.contains("~/.zshrc 第 96 行"));
+        assert!(text.contains("打开终端会启用 mise"));
+    }
+
+    #[test]
+    fn profile_hook_also_wins_over_shims_conflict() {
+        let hook = ShellProfileHook {
+            file: "~/.zshrc".to_string(),
+            line: 1,
+            command: "eval \"$(mise activate zsh)\"".to_string(),
+        };
+        let report = detect(ShellFacts {
+            shell_name: Some("zsh"),
+            activated: Some(false),
+            shims_on_path: Some(true),
+            shims_dir: Some("/home/dev/.local/share/mise/shims"),
+            paths: &["/usr/bin".to_string()],
+            profile_hook: Some(&hook),
+        });
+        assert_eq!(report.mode, ShellMode::Activated);
+    }
+
+    #[test]
+    fn profile_hook_matches_uncommented_activation_lines_only() {
+        assert_eq!(
+            find_hook_in_text(
+                "# eval \"$(mise activate zsh)\"\neval \"$(/usr/local/bin/mise activate zsh)\"\n"
+            ),
+            Some((
+                2,
+                "eval \"$(/usr/local/bin/mise activate zsh)\"".to_string()
+            ))
+        );
+        assert_eq!(
+            find_hook_in_text("mise activate fish | source"),
+            Some((1, "mise activate fish | source".to_string()))
+        );
+        assert_eq!(
+            find_hook_in_text("  mise   activate   pwsh  "),
+            Some((1, "mise   activate   pwsh".to_string()))
+        );
+        assert_eq!(find_hook_in_text("# mise activate zsh\n"), None);
+        assert_eq!(
+            find_hook_in_text("mise install node@24\nmise activated\n"),
+            None
+        );
+        assert_eq!(find_hook_in_text("echo \"not activated\"\n"), None);
+    }
+
+    #[test]
+    fn profile_scan_follows_shell_hint_and_ignores_other_shells() {
+        let home =
+            std::env::temp_dir().join(format!("mise-ui-profile-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join(".zshrc"),
+            "# mise 多版本\nif [ -x /usr/local/bin/mise ]; then\n    eval \"$(/usr/local/bin/mise activate zsh)\"\nfi\n",
+        )
+        .unwrap();
+        std::fs::write(home.join(".bashrc"), "mise activate bash\n").unwrap();
+
+        let zsh = find_profile_hook_in(&home, Some("/bin/zsh")).expect("zsh hook");
+        assert_eq!(zsh.file, "~/.zshrc");
+        assert_eq!(zsh.line, 3);
+        assert!(zsh.command.contains("mise activate zsh"));
+
+        let bash = find_profile_hook_in(&home, Some("bash")).expect("bash hook");
+        assert_eq!(bash.file, "~/.bashrc");
+        assert_eq!(bash.line, 1);
+
+        // 指定 shell 时只扫该 shell 的启动文件，不拿别的 shell 的配置当结论。
+        std::fs::remove_file(home.join(".bashrc")).unwrap();
+        assert_eq!(find_profile_hook_in(&home, Some("bash")), None);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn missing_shell_hint_scans_common_shells() {
+        let home =
+            std::env::temp_dir().join(format!("mise-ui-profile-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".config").join("fish")).unwrap();
+        std::fs::write(
+            home.join(".config").join("fish").join("config.fish"),
+            "mise activate fish | source\n",
+        )
+        .unwrap();
+        let hook = find_profile_hook_in(&home, None).expect("fish hook");
+        assert_eq!(hook.file, "~/.config/fish/config.fish");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn resolve_shell_fields_fills_info_when_terminal_is_configured() {
+        let hook = ShellProfileHook {
+            file: "~/.zshrc".to_string(),
+            line: 96,
+            command: "eval \"$(mise activate zsh)\"".to_string(),
+        };
+        let mut info = crate::MiseInfo {
+            binary_path: "/usr/local/bin/mise".to_string(),
+            version: "2026.12.19 macos-x64".to_string(),
+            platform: Some("macos-x64".to_string()),
+            install_method: crate::InstallMethod::Homebrew,
+            self_update_available: false,
+            data_dir: None,
+            config_dir: None,
+            cache_dir: None,
+            shims_dir: None,
+            shell: Some("/bin/zsh".to_string()),
+            shims_on_path: false,
+            activated: false,
+            config_files: vec![],
+            ignored_config_files: vec![],
+            warnings: vec![],
+        };
+        apply_shell_fields(&mut info, Some(&hook));
+        assert!(info.activated);
+        assert!(info.shims_on_path);
+
+        let mut not_configured = info.clone();
+        not_configured.activated = false;
+        not_configured.shims_on_path = false;
+        apply_shell_fields(&mut not_configured, None);
+        assert!(!not_configured.activated);
+        assert!(!not_configured.shims_on_path);
     }
 }

@@ -343,7 +343,9 @@ export default function App() {
       setState({ status: "browser" });
       return;
     }
-    setState({ status: "loading" });
+    // 已就绪时静默刷新：更新/安装完成后复检不应把整页（以及正在展示结果的弹层）
+    // 卸载成加载卡片；首次加载或失败重试仍进入 loading。
+    setState((current) => (current.status === "ready" ? current : { status: "loading" }));
     try {
       const info = await detectMise();
       setLastDataDir(info.dataDir ?? null);
@@ -767,6 +769,7 @@ export default function App() {
           {state.status === "ready" && view === "overview" && (
             <OverviewPage
               state={state}
+              platform={platformFamily(navigator.userAgent)}
               basketCount={basketCount ?? 0}
               pendingVerify={pendingVerify}
               updates={visibleUpdates}
@@ -779,6 +782,7 @@ export default function App() {
               onOpenInstalled={() => setView("installed")}
               onOpenDiagnostics={() => setView("diagnostics")}
               onOpenSettings={() => setView("settings")}
+              onRedetect={() => void load()}
             />
           )}
           {state.status === "ready" && view === "tools" && (

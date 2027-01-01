@@ -183,7 +183,7 @@ export function shellModeNote(mode: ShellMode, shell: string | null): string {
   const target = shell ? `${shell} ` : "当前 shell ";
   switch (mode) {
     case "activated":
-      return `doctor 检测到 activate 钩子已生效：${target}中 mise 会调整 PATH，安装的工具命令可直接使用。`;
+      return `activate 钩子已生效：${target}中 mise 会调整 PATH，安装的工具命令可直接使用。`;
     case "shimsOnly":
       return "没有检测到 activate 钩子；命令靠 shims 目录在 PATH 上转发（shims 只代理 mise 装的工具，不改变其它 PATH 顺序）。";
     case "neither":
@@ -222,14 +222,15 @@ export const SHELL_EVIDENCE_KIND_LABEL: Record<ShellEvidenceKind, string> = {
   activated: "activate 状态",
   shimsOnPath: "shims 字段",
   shimsPath: "paths 对照",
-  shellName: "shell 名"
+  shellName: "shell 名",
+  profile: "shell 配置"
 };
 
 /** 证据链摘要：说清「有几条证据、覆盖哪几类、结论是什么」。 */
 export function shellEvidenceSummary(report: ShellIntegrationReport): string {
   const total = report.evidence.length;
   if (total === 0) return "没有拿到任何证据，因此不判定 shell 集成状态。";
-  const counts = (["activated", "shimsOnPath", "shimsPath", "shellName"] as const)
+  const counts = (["activated", "shimsOnPath", "shimsPath", "shellName", "profile"] as const)
     .map((kind) => ({ kind, count: report.evidence.filter((item) => item.kind === kind).length }))
     .filter((entry) => entry.count > 0)
     .map((entry) => `${SHELL_EVIDENCE_KIND_LABEL[entry.kind]} ${entry.count}`)
@@ -373,7 +374,7 @@ export function warningSummary(warning: string): WarningSummary {
     return {
       kind: "mise-update",
       title: `mise 有新版本 ${update[1]}`,
-      note: `当前 ${update[2]}；升级方式取决于安装方式，见诊断页。`
+      note: `当前 ${update[2]}；可一键更新，只更新 mise 本身。`
     };
   }
   if (/tool paths are not first in PATH/i.test(text)) {
@@ -466,8 +467,8 @@ export function environmentIssues(warnings: string[], shellMode: ShellMode | nul
       issues.push({
         kind: summary.kind,
         title: summary.title,
-        note: "有新版本可用；更新方式取决于安装方式。",
-        action: "查看更新",
+        note: "有新版本可用；只更新 mise 本身，不改已安装的工具。",
+        action: "一键更新",
         target: "update"
       });
       continue;
@@ -2292,6 +2293,23 @@ export function lifecycleOutcomeNote(
 ): string {
   const code = outcome.exitCode === null ? "退出码未报告" : `退出码 ${outcome.exitCode}`;
   const head = `${LIFECYCLE_STATUS_LABEL[outcome.status]} · ${code} · 用时 ${(outcome.durationMs / 1000).toFixed(1)}s`;
+  const before = outcome.versionBefore;
+  const after = outcome.versionAfter;
+
+  // 取消是用户主动中止：只说中止了什么，不拿「版本未变化」去猜「可能已是最新」。
+  if (outcome.status === "cancelled") {
+    return `${head}；${action === "install" ? "安装已中止。" : "更新已中止，未确认版本变化。"}`;
+  }
+
+  if (outcome.status === "failed") {
+    if (!outcome.detected) {
+      return `${head}；${action === "install" ? "仍检测不到 mise" : "更新失败且检测不到 mise"}，请查看输出尾部。`;
+    }
+    if (before && after && before !== after) {
+      return `${head}；版本 ${before} → ${after}，但命令仍返回失败，请查看输出尾部。`;
+    }
+    return `${head}；${action === "install" ? "安装命令失败" : "更新失败"}，${action === "update" ? `版本未变化（${after ?? "未知"}），` : ""}请查看输出尾部。`;
+  }
 
   if (action === "install") {
     if (outcome.detected) {
@@ -2303,12 +2321,59 @@ export function lifecycleOutcomeNote(
   if (!outcome.detected) {
     return `${head}；更新后检测不到 mise，请重启应用后再看版本。`;
   }
-  const before = outcome.versionBefore;
-  const after = outcome.versionAfter;
   if (before && after && before !== after) {
     return `${head}；版本 ${before} → ${after}`;
   }
   return `${head}；版本未变化（${after ?? "未知"}），可能已是最新版本或更新被跳过。`;
+}
+
+/** 生命周期命令运行时的最新输出摘要：能解析出百分比就显示确定进度，否则只显示最新一行。 */
+export interface LifecycleProgress {
+  percent: number | null;
+  text: string;
+}
+
+const ANSI_SEQUENCE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+
+/**
+ * 解析生命周期命令的一行输出（帮助/brew/winget/scoop 都会输出不同格式）。
+ *
+ * 解析失败不是错误：返回文本行且 `percent` 为 null，界面退回不确定进度条。
+ */
+export function parseLifecycleProgress(line: string): LifecycleProgress | null {
+  const text = line
+    .replace(ANSI_SEQUENCE, "")
+    .replace(/[\r\u0008]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return null;
+
+  let percent: number | null = null;
+  const bytes = parseBatchProgress(text);
+  if (bytes) {
+    percent = Math.min(100, Math.round((bytes.received / bytes.total) * 100));
+  } else {
+    const match = /(\d{1,3}(?:\.\d+)?)\s*%/.exec(text);
+    if (match) {
+      const value = Number(match[1]);
+      if (Number.isFinite(value)) percent = Math.min(100, Math.max(0, Math.round(value)));
+    }
+  }
+
+  return { percent, text: text.length > 140 ? `${text.slice(0, 140)}…` : text };
+}
+
+/** 合并连续输出行：后续普通日志不把已解析出的百分比冲掉。 */
+export function applyLifecycleProgress(
+  current: LifecycleProgress | null,
+  line: string
+): LifecycleProgress | null {
+  const parsed = parseLifecycleProgress(line);
+  if (!parsed) return current;
+  return {
+    percent: parsed.percent ?? current?.percent ?? null,
+    text: parsed.text
+  };
 }
 
 /** 调试覆盖变量的提醒：生效时检测不看 PATH，别把「未检测到」当成安装失败。 */
