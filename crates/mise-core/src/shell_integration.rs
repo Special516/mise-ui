@@ -999,7 +999,9 @@ mod tests {
         assert!(contains_shims_path(
             "export PATH=\"$HOME/.local/share/mise/shims:$PATH\""
         ));
-        assert!(contains_shims_path("fish_add_path ~/.local/share/mise/shims"));
+        assert!(contains_shims_path(
+            "fish_add_path ~/.local/share/mise/shims"
+        ));
         assert!(contains_shims_path(
             "$env:PATH = \"$env:PATH;$env:USERPROFILE\\AppData\\Local\\mise\\shims\""
         ));
@@ -1011,8 +1013,7 @@ mod tests {
 
     #[test]
     fn profile_scan_finds_shims_path_export_for_shims_only_users() {
-        let home =
-            std::env::temp_dir().join(format!("mise-ui-shims-path-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("mise-ui-shims-path-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
             home.join(".zshrc"),

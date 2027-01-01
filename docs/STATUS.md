@@ -164,6 +164,17 @@ Basis: docs/design/prototype.html（15 张原型截图）、桌面壳三页真�
 
 ## Verification
 
+2027-01-01 概览「未生效」悬停说明：
+
+```text
+pnpm check → 通过（cargo fmt 修复 shell_integration.rs 遗留格式后；docs 44 / version 0.2.0 / design 37 对令牌 / prototype / tsc + build / test:ui / cargo check）
+node docs/design/build.mjs → styleguide.html 116.5 KB 重建
+预览（pnpm preview:ui + Playwright，/preview.html 概览）→ 「未生效 ?」问号存在；悬停气泡文案完整
+  （已安装但没有任何生效配置引用的版本…可在「已安装」页卸载，或用 mise prune 统一清理）；
+  气泡 fixed 定位在视口内（x=494, y=117, 320×94）；控制台仅既有 @tauri-apps/api 预览噪音
+本机核对 → mise ls --json：15 安装 / 12 生效 / 3 未生效（java openjdk-25.0.2、maven 3.9.16、python 3.14.11），与 GUI 一致
+```
+
 2026-12-25 升级提示修正（PR #35，ADR-0056）与 v0.2.0 发布：
 
 ```text
@@ -634,6 +645,8 @@ cargo test -p mise-core --lib mise_install::tests::downloads -- --ignored
 已关闭：产品/仓库名（`mise-ui`）、仓库可见性（公开）、清单草稿持久化（ADR-0012）、项目页复制命令（ADR-0013）、发行版如何确定（ADR-0016）、预检如何分类（ADR-0017）、Windows 包格式（NSIS，M5-04）、代码签名（自签名发布、不申请证书，ADR-0033）、英文文档（`README.en.md` / `CONTRIBUTING.en.md` 已完成，M5-04）、发布工作流（`release.yml` 已建，按 tag 读取 `docs/RELEASE-NOTES-<version>.md`）。
 
 ## Session log
+- 2027-01-01 概览统计条「未生效」旁加 `Hint` 悬停说明（口径 + 清理指引），预览实测气泡定位与文案；顺带补齐上一轮遗留的 `cargo fmt` 格式并重建 styleguide。
+
 - 2027-01-01 修复 GUI 启动时误报「未激活 / shims 不在 PATH」：启动脚本扫描支持带引号的 mise 路径写法，并新增「仅 shims」用户（profile 直接 export mise/shims 进 PATH）的识别；实测本机 ~/.zshrc 第 54 行命中。
 
 - **2026-12-25（升级提示修正与 v0.2.0 发布）** — 按反馈让单工具入口只显示对应升级指引，主提醒只统计当前范围、新版本线降为次要/折叠；新增按目标忽略与设置页恢复（`config/updates.json` schema 2，ADR-0056）。PR #35 并入 `main`；`release/0.2.0` 经 PR #36 合并（`f0328b8`），推送 `v0.2.0` tag 后 GitHub Release 发布 5 个资产（macOS Intel 首跑被取消，重跑失败作业成功）；Windows 安装包已下载核对 SHA256 与未签名状态。验证见本节 `Verification`。

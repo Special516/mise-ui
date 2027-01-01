@@ -132,7 +132,13 @@ export function OverviewPage({
               <dd>{installedCount}</dd>
             </div>
             <div>
-              <dt>未生效</dt>
+              <dt>
+                未生效
+                <Hint label="未生效说明">
+                  已安装但没有任何生效配置引用的版本——通常是升级或改版本线后留下的旧版本。
+                  只占磁盘空间，不影响使用；可在「已安装」页卸载，或用 mise prune 统一清理。
+                </Hint>
+              </dt>
               <dd>{installedCount - activeCount}</dd>
             </div>
             <div>
