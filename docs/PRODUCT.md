@@ -183,7 +183,7 @@ mise 本身很强，但对不熟悉它的人有三个门槛：
 
 | 检测结果 | 操作 |
 | --- | --- |
-| `doctor.self_update_available = true` 且独立安装 | `mise self-update` |
+| `doctor.self_update_available = true` 且独立安装 | `mise self-update --yes`（界面已确认，`--yes` 跳过 mise 的终端交互确认；GUI 无 TTY，裸命令会被 mise 取消） |
 | WinGet 安装 | `winget upgrade --id jdx.mise -e` |
 | Scoop 安装 | `scoop update mise` |
 | Homebrew 安装 | `brew upgrade mise` |

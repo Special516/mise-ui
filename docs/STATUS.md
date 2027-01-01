@@ -164,6 +164,14 @@ Basis: docs/design/prototype.html（15 张原型截图）、桌面壳三页真�
 
 ## Verification
 
+2027-01-01 一键更新加 `--yes`：
+
+```text
+mise x rust -- cargo test -p mise-core → 284 通过（lifecycle::tests::standalone_with_self_update_plans_self_update 断言 args = ["self-update", "--yes"]、display = "mise self-update --yes"）
+pnpm check → 通过
+真机端到端（重装后在 GUI 点「一键更新」）→ 待用户验证
+```
+
 2027-01-01 概览「未生效」悬停说明：
 
 ```text
@@ -645,6 +653,8 @@ cargo test -p mise-core --lib mise_install::tests::downloads -- --ignored
 已关闭：产品/仓库名（`mise-ui`）、仓库可见性（公开）、清单草稿持久化（ADR-0012）、项目页复制命令（ADR-0013）、发行版如何确定（ADR-0016）、预检如何分类（ADR-0017）、Windows 包格式（NSIS，M5-04）、代码签名（自签名发布、不申请证书，ADR-0033）、英文文档（`README.en.md` / `CONTRIBUTING.en.md` 已完成，M5-04）、发布工作流（`release.yml` 已建，按 tag 读取 `docs/RELEASE-NOTES-<version>.md`）。
 
 ## Session log
+- 2027-01-01 修复一键更新 mise 失败：GUI 无 TTY 时裸 `mise self-update` 被交互确认取消，执行命令改为 `mise self-update --yes`（确认仍由界面计划弹层完成）。
+
 - 2027-01-01 概览统计条「未生效」旁加 `Hint` 悬停说明（口径 + 清理指引），预览实测气泡定位与文案；顺带补齐上一轮遗留的 `cargo fmt` 格式并重建 styleguide。
 
 - 2027-01-01 修复 GUI 启动时误报「未激活 / shims 不在 PATH」：启动脚本扫描支持带引号的 mise 路径写法，并新增「仅 shims」用户（profile 直接 export mise/shims 进 PATH）的识别；实测本机 ~/.zshrc 第 54 行命中。

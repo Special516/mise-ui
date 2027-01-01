@@ -1147,14 +1147,14 @@ const handlers: Record<string, MockHandler> = {
 
 /** 安装/更新计划的示例（M4-02 / M4-03）：结构与 `crates/mise-core/src/lifecycle.rs` 一致。 */
 function lifecyclePlan(action: "install" | "update", available: boolean) {
-  const command = action === "install" ? "winget install --id jdx.mise -e" : "mise self-update";
+  const command = action === "install" ? "winget install --id jdx.mise -e" : "mise self-update --yes";
   const program = action === "install" ? "winget" : "mise";
   return {
     action,
     strategy: available ? (action === "install" ? "winget" : "selfUpdate") : "manual",
     program: available ? program : null,
     programPath: available ? `C:\\Users\\dev\\AppData\\Local\\Microsoft\\WindowsApps\\${program}.exe` : null,
-    args: available ? (action === "install" ? ["install", "--id", "jdx.mise", "-e"] : ["self-update"]) : [],
+    args: available ? (action === "install" ? ["install", "--id", "jdx.mise", "-e"] : ["self-update", "--yes"]) : [],
     display: available ? command : "",
     available,
     blockedReason: available ? null : "示例数据：PATH 里没有 winget，因此不给出跑不通的命令",

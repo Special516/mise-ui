@@ -222,7 +222,7 @@ M1 当前实现只做了「路径关键字 + `self_update_available`」两步；
 | 安装并全局 | `mise use --global <tool>@<version>` | 写全局配置；需预检展示；版本线请求先 `mise install` 再 `use` |
 | 卸载 | `mise uninstall <tool>@<version>` | 需要用户确认；不自动清理配置 |
 | 升级工具（M11） | `mise upgrade --global <tool>[@<line>]` | 范围/版本线升级；必须经计划确认 |
-| 自更新 | `mise self-update` | 仅在 `self_update_available` |
+| 自更新 | `mise self-update --yes` | 仅在 `self_update_available`；GUI 无 TTY，`--yes` 跳过 mise 交互确认，确认在界面计划弹层完成 |
 | WinGet 更新 | `winget upgrade --id jdx.mise -e` | 可能需要 UAC，由系统处理 |
 | Scoop 更新 | `scoop update mise` | 需要 scoop 在 PATH |
 | Homebrew 更新 | `brew upgrade mise` | macOS/Linux |

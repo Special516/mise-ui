@@ -372,8 +372,11 @@ pub fn plan_update(
             Some(_) => (
                 LifecycleStrategy::SelfUpdate,
                 Some("mise".to_string()),
-                vec!["self-update".to_string()],
-                "mise self-update".to_string(),
+                // GUI 里没有 TTY：裸 `self-update` 会弹交互确认并被 mise 取消
+                // （"self-update cancelled; use --yes"）。执行前界面已有「计划 → 确认」弹层，
+                // 用户确认过才走到这里，`--yes` 只是把确认前置到了界面。
+                vec!["self-update".to_string(), "--yes".to_string()],
+                "mise self-update --yes".to_string(),
                 true,
                 None,
                 None,
@@ -827,8 +830,8 @@ mod tests {
         assert_eq!(plan.action, LifecycleAction::Update);
         assert_eq!(plan.strategy, LifecycleStrategy::SelfUpdate);
         assert_eq!(plan.program.as_deref(), Some("mise"));
-        assert_eq!(plan.args, vec!["self-update"]);
-        assert_eq!(plan.display, "mise self-update");
+        assert_eq!(plan.args, vec!["self-update", "--yes"]);
+        assert_eq!(plan.display, "mise self-update --yes");
         assert!(plan.available);
         assert_eq!(plan.elevation, Elevation::None);
         assert_eq!(
