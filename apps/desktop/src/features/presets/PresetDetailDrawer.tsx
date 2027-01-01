@@ -1,6 +1,11 @@
 import { useMemo, useRef, useState } from "react";
-import type { Basket, Preset, PresetItem } from "../../api";
-import { findItem, presetItemNote, presetSelectionNote } from "../../viewModel";
+import type { Basket, Preset, PresetItem, ToolInstall } from "../../api";
+import {
+  findItem,
+  presetItemInstalled,
+  presetItemNote,
+  presetSelectionNote
+} from "../../viewModel";
 import { useDialogFocus } from "../../focus";
 
 /**
@@ -8,32 +13,36 @@ import { useDialogFocus } from "../../focus";
  *
  * 三条约束：
  * 1. **默认全选只是方便**，不是「要求装完」；取消到只剩一项也能加入；
- * 2. 已在清单里的项默认不再选中，避免重复加入（判重仍由清单侧兜底，ADR-0012）；
+ * 2. 已安装或已在清单里的项不可选、默认不再选中（判重仍由清单侧兜底，ADR-0012 / ADR-0039）；
  * 3. 加入清单 ≠ 安装：底部说明必须保留，且不提供「安装」按钮。
  */
 export function PresetDetailDrawer({
   preset,
   basket,
   basketWritable,
+  installedTools,
   onClose,
   onAddMany
 }: {
   preset: Preset;
   basket: Basket;
   basketWritable: boolean;
+  installedTools: readonly ToolInstall[];
   onClose: () => void;
   onAddMany: (items: PresetItem[]) => void;
 }) {
-  /** 可加入的项：已经在本机清单里的默认不选。 */
-  const addable = useMemo(
+  const rows = useMemo(
     () =>
       preset.items.map((item) => ({
         item,
         spec: presetItemNote(item),
+        installed: presetItemInstalled(item, installedTools),
         already: Boolean(findItem(basket, item))
       })),
-    [preset, basket]
+    [preset, basket, installedTools]
   );
+  /** 可加入的项：已安装的软件不参与清单，已在本机清单里的默认不选。 */
+  const addable = useMemo(() => rows.filter((entry) => !entry.installed), [rows]);
 
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(addable.filter((entry) => !entry.already).map((entry) => entry.spec))
@@ -66,6 +75,7 @@ export function PresetDetailDrawer({
         aria-describedby="presetDetailSub"
         data-preset-detail={preset.id}
         data-preset-selected={`${chosen.length}/${addable.length}`}
+        data-preset-installed={rows.filter((entry) => entry.installed).length}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="drawer-head">
@@ -84,18 +94,22 @@ export function PresetDetailDrawer({
 
         <div className="drawer-body">
           <ul className="notes">
-            {addable.map(({ item, spec, already }) => (
+            {rows.map(({ item, spec, installed, already }) => (
               <li key={spec}>
                 <label className="mono" data-preset-check={spec}>
                   <input
                     type="checkbox"
-                    checked={selected.has(spec)}
-                    disabled={already}
+                    checked={!installed && selected.has(spec)}
+                    disabled={installed || already}
                     onChange={() => toggle(spec)}
                   />{" "}
                   {spec}
                 </label>
-                {already ? (
+                {installed ? (
+                  <span className="pill out" data-preset-installed={spec}>
+                    已安装
+                  </span>
+                ) : already ? (
                   <span className="pill out">已在清单</span>
                 ) : (
                   <span className="pill">{item.edition ?? "默认发行版"}</span>
@@ -109,14 +123,16 @@ export function PresetDetailDrawer({
           </p>
 
           <div className="actions">
-            <button
-              className="btn primary"
-              data-preset-add-selected
-              disabled={!basketWritable || chosen.length === 0}
-              onClick={() => onAddMany(chosen)}
-            >
-              加入清单{chosen.length > 0 ? ` · ${chosen.length} 项` : ""}
-            </button>
+            {addable.length > 0 && (
+              <button
+                className="btn primary"
+                data-preset-add-selected
+                disabled={!basketWritable || chosen.length === 0}
+                onClick={() => onAddMany(chosen)}
+              >
+                加入清单{chosen.length > 0 ? ` · ${chosen.length} 项` : ""}
+              </button>
+            )}
             <button className="btn ghost" onClick={onClose}>
               关闭
             </button>

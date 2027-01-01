@@ -1037,7 +1037,13 @@
               </div>
               <span class="pill out">M11</span>
             </div>
-            <div class="tool-card-update">
+            <div class="tool-card-name-row">
+              <span class="tool-name">node</span>
+              <button class="tool-upgrade-trigger" type="button" aria-label="可升级到 24.30.0" aria-expanded="true">
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 12.5V3.5M4 7.5 8 3.5l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </button>
+            </div>
+            <div class="tool-card-update tool-upgrade-pop" style="position: static; margin-top: 8px">
               <span class="tool-card-update-text">
                 可升级到 <span class="mono strong">24.30.0</span>
                 <span class="muted"> · 可改为跟随 24 线</span>
@@ -1083,7 +1089,7 @@
                 </li>
               </ul>
             </details>
-            <p class="note-line">主升级块（<code>.tool-card-update</code>）只用当前范围补丁；新版本线降为无底色次级行（<code>.tool-card-line-hint</code>）或折叠分组（<code>.upgrade-secondary</code>）。忽略按钮统一 ghost，不抢主操作。</p>
+            <p class="note-line">主升级框（<code>.tool-card-update</code>）只用当前范围补丁，平时收在工具名后的 <code>.tool-upgrade-trigger</code> 升级图标里，悬停/聚焦时以 <code>.tool-upgrade-pop</code> 浮层展开（上面为静态展示，未固定到视口）；新版本线降为无底色次级行（<code>.tool-card-line-hint</code>）或折叠分组（<code>.upgrade-secondary</code>）。忽略按钮统一 ghost，不抢主操作。</p>
           </div>
         </section>
 

@@ -1824,6 +1824,14 @@ td.path,
   min-width: 0;
 }
 
+/* 工具名 + 升级图标：图标紧跟名称，不占卡片正文的整行高度。 */
+.tool-card-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .tool-desc {
   overflow: hidden;
   color: var(--muted-foreground);
@@ -1893,6 +1901,7 @@ td.path,
 }
 
 .card-version-name {
+  min-width: 0;
   overflow: hidden;
   font-weight: var(--weight-medium);
   text-overflow: ellipsis;
@@ -1905,8 +1914,14 @@ td.path,
 
 .card-version-notes {
   display: flex;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* 发行版徽标不参与压缩；行内其它说明按原样省略。 */
+.card-version-notes .pill {
+  flex: none;
 }
 
 .installed-note {
@@ -3119,7 +3134,42 @@ td.path,
   margin-top: var(--space-2);
 }
 
-/* 已安装卡片上的目标版本：更新入口直接在卡片上标出目标，不藏在二级页面。 */
+/* 工具名后的升级图标：小圆徽标，悬停/聚焦/展开时加深描边。 */
+.tool-upgrade-trigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: var(--primary-surface);
+  color: var(--primary);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.tool-upgrade-trigger:hover,
+.tool-upgrade-trigger[aria-expanded="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.tool-upgrade-trigger:focus-visible {
+  border-color: var(--primary);
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/*
+ * 已安装卡片的升级标识框：默认收在升级图标后，悬停/聚焦时以浮层展示。
+ * 位置由组件按视口计算并夹紧，`fixed` 避免被卡片或滚动容器裁切。
+ */
 .tool-card-update {
   display: flex;
   align-items: center;
@@ -3131,6 +3181,13 @@ td.path,
   background: var(--primary-surface);
   font-size: var(--text-xs);
   line-height: var(--leading-snug);
+}
+
+.tool-upgrade-pop {
+  position: fixed;
+  z-index: 60;
+  width: min(320px, calc(100vw - var(--space-4)));
+  box-shadow: var(--shadow-md);
 }
 
 .tool-card-update.is-optional {

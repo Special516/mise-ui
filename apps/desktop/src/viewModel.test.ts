@@ -18,6 +18,7 @@ import type {
   RemoteVersion,
   ShellIntegrationReport,
   ToolInstall,
+  ToolVersion,
   UpdateReport,
   UpgradePlan,
   IgnoredUpdate
@@ -62,6 +63,7 @@ import {
   clearBasket,
   editionGroups,
   editionOptions,
+  installedEditionChoice,
   environmentIssues,
   evidenceSummary,
   historyActionText,
@@ -114,6 +116,7 @@ import {
   presetCardNote,
   presetIssueNote,
   presetIssuesHeadline,
+  presetItemInstalled,
   presetItemNote,
   presetSelectionNote,
   platformFamily,
@@ -167,6 +170,7 @@ import {
   toolSourceNote,
   currentUpdateReport,
   filterUpdateReport,
+  reconcileUpdateReport,
   ignoredEntryForCandidate,
   ignoredEntryForUpdate,
   ignoredMatchesForReport,
@@ -877,6 +881,67 @@ test("editionOptions ranks editions by version count and keeps the default last"
   );
 });
 
+function installedEdition(version: string, edition: string | null, active: boolean): ToolVersion {
+  return {
+    version,
+    edition,
+    requestedVersion: version,
+    installPath: null,
+    source: null,
+    installed: true,
+    active
+  };
+}
+
+test("installedEditionChoice defaults to the edition of the currently active install", () => {
+  const groups = editionGroups([
+    { version: "openjdk-26.0.2.1", edition: "openjdk", createdAt: null },
+    { version: "temurin-25.0.4+101", edition: "temurin", createdAt: null },
+    { version: "3.14.0", edition: null, createdAt: null }
+  ]);
+
+  assert.equal(
+    installedEditionChoice(
+      [
+        installedEdition("openjdk-25.0.2", "openjdk", false),
+        installedEdition("temurin-25.0.4+101", "temurin", true)
+      ],
+      groups
+    ),
+    "temurin"
+  );
+  // 当前生效发行版不在远端可选项里时，退回其它已安装版本对应的发行版。
+  assert.equal(
+    installedEditionChoice(
+      [
+        installedEdition("graalvm-25.0.3", "graalvm", true),
+        installedEdition("openjdk-25.0.2", "openjdk", false)
+      ],
+      groups
+    ),
+    "openjdk"
+  );
+  // 没有已安装版本或都匹配不上时不给默认，仍需用户明确选择。
+  assert.equal(installedEditionChoice([], groups), undefined);
+  assert.equal(
+    installedEditionChoice([installedEdition("corretto-25.0.4", "corretto", true)], groups),
+    undefined
+  );
+  // 无前缀版本对应「默认发行版」分组时返回 null（不是 undefined）。
+  const withDefault = editionGroups([
+    { version: "3.13.0", edition: "cpython", createdAt: null },
+    { version: "3.14.0", edition: null, createdAt: null }
+  ]);
+  assert.equal(
+    installedEditionChoice([installedEdition("3.14.0", null, true)], withDefault),
+    null
+  );
+  assert.equal(
+    installedEditionChoice([installedEdition("3.13.0", "cpython", true)], withDefault),
+    "cpython"
+  );
+});
+
 // ---------------------------------------------------------------------------
 // 预检（M2-03）
 //
@@ -1550,6 +1615,63 @@ test("组合项的显示写法与清单项一致（标签而非执行 spec）", 
   assert.equal(presetItemNote({ tool: "java", version: "21.0.1", edition: "temurin" }), "java@21.0.1（temurin）");
   assert.equal(presetItemNote({ tool: "node", version: "24.21.0", edition: null }), "node@24.21.0");
   assert.equal(presetItemNote({ tool: "gradle", version: null, edition: null }), "gradle@latest");
+});
+
+test("组合项按工具名识别本机已安装的软件，忽略版本与发行版差异", () => {
+  const installedTools: ToolInstall[] = [
+    {
+      name: "Node",
+      versions: [
+        {
+          version: "26.15.1",
+          edition: null,
+          requestedVersion: "26.15.1",
+          installPath: null,
+          source: null,
+          installed: true,
+          active: true
+        }
+      ]
+    },
+    {
+      name: "java",
+      versions: [
+        {
+          version: "openjdk-21.0.2",
+          edition: "openjdk",
+          requestedVersion: "openjdk-21.0.2",
+          installPath: null,
+          source: null,
+          installed: true,
+          active: true
+        }
+      ]
+    },
+    // 只有配置声明、实际未下载的版本不算已安装。
+    {
+      name: "gradle",
+      versions: [
+        {
+          version: "8.10.2",
+          edition: null,
+          requestedVersion: "8.10.2",
+          installPath: null,
+          source: null,
+          installed: false,
+          active: true
+        }
+      ]
+    }
+  ];
+
+  assert.equal(presetItemInstalled({ tool: "node" }, installedTools), true);
+  assert.equal(
+    presetItemInstalled({ tool: "java" }, installedTools),
+    true,
+    "版本与发行版不同也算该软件已安装"
+  );
+  assert.equal(presetItemInstalled({ tool: "gradle" }, installedTools), false);
+  assert.equal(presetItemInstalled({ tool: "pnpm" }, installedTools), false);
 });
 
 test("每个校验问题码都有中文原因，并带上上下文", () => {
@@ -2457,6 +2579,93 @@ test("ignored updates hide only the ignored target and return when a newer targe
   assert.equal(currentUpdateReport(manualError)?.items.length, 2);
   assert.equal(ignoredUpdateLabel(itemIgnore), "pnpm 12.29.0");
   assert.equal(ignoredUpdateLabel(lineIgnore), "maven 3.10.3（3.10 线）");
+});
+
+test("reconcileUpdateReport hides entries that no longer match the active installed version", () => {
+  const makeTool = (name: string, versions: Array<[string, boolean]>): ToolInstall => ({
+    name,
+    versions: versions.map(([version, active]) => ({
+      version,
+      edition: null,
+      requestedVersion: version,
+      installPath: null,
+      source: null,
+      installed: true,
+      active
+    }))
+  });
+  const tools = [
+    makeTool("python", [
+      ["3.15.2", false],
+      ["3.15.3", true]
+    ]),
+    makeTool("node", [["24.21.0", true]]),
+    makeTool("pnpm", [["12.8.0", true]])
+  ];
+  const stale: UpdateReport = {
+    items: [
+      {
+        tool: "node",
+        current: "24.21.0",
+        target: "24.24.0",
+        requested: "24.21.0",
+        policy: "exact",
+        lineRequest: "24",
+        releaseUrl: null,
+        source: null
+      },
+      {
+        tool: "pnpm",
+        current: "12.7.0",
+        target: "12.29.0",
+        requested: "12",
+        policy: "line",
+        lineRequest: null,
+        releaseUrl: null,
+        source: null
+      }
+    ],
+    lineCandidates: [
+      {
+        tool: "python",
+        current: "3.14.9",
+        target: "3.15.3",
+        requested: "3.14",
+        currentLine: "3.14",
+        targetLine: "3.15",
+        releaseUrl: null,
+        source: null
+      },
+      {
+        tool: "python",
+        current: "3.15.3",
+        target: "3.15.3",
+        requested: "3.15",
+        currentLine: "3.15",
+        targetLine: "3.15",
+        releaseUrl: null,
+        source: null
+      }
+    ],
+    warnings: []
+  };
+  const ready: UpdateState = {
+    status: "ready",
+    report: stale,
+    checkedAt: "2027-01-01T00:00:00Z",
+    trigger: "manual"
+  };
+  const reconciled = reconcileUpdateReport(ready, tools);
+  assert.equal(reconciled.status, "ready");
+  if (reconciled.status === "ready") {
+    assert.deepEqual(reconciled.report.items.map((item) => item.tool), ["node"]);
+    assert.equal(reconciled.report.lineCandidates.length, 0);
+  } else {
+    assert.fail("expected ready state");
+  }
+  // 没有 active 已安装版本可供对照时不擅自删报告条目。
+  const noActive = reconcileUpdateReport(ready, [makeTool("python", [["3.15.3", false]])]);
+  assert.equal(noActive, ready);
 });
 
 test("scopeUpdateReport returns only the focused tool guidance", () => {

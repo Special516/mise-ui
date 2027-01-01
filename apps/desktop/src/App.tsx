@@ -49,6 +49,7 @@ import {
   applyBatchEvent,
   applyIgnoredUpdates,
   batchStarted,
+  reconcileUpdateReport,
   basketKey,
   basketAfterBatch,
   currentUpdateReport,
@@ -260,10 +261,12 @@ export default function App() {
         : [],
     [updateSettings]
   );
-  const visibleUpdates = useMemo(
-    () => applyIgnoredUpdates(updates, ignoredUpdates),
-    [updates, ignoredUpdates]
-  );
+  // 快照里可用于校正更新报告的 active 已安装版本；未就绪时不做校正。
+  const snapshotTools = state.status === "ready" ? state.tools : null;
+  const visibleUpdates = useMemo(() => {
+    const filtered = applyIgnoredUpdates(updates, ignoredUpdates);
+    return snapshotTools ? reconcileUpdateReport(filtered, snapshotTools) : filtered;
+  }, [updates, ignoredUpdates, snapshotTools]);
   const suppressedUpdateCount = useMemo(() => {
     const report = currentUpdateReport(updates);
     return report ? ignoredMatchesForReport(report, ignoredUpdates).length : 0;
@@ -371,10 +374,18 @@ export default function App() {
     void load();
   }, [load]);
 
-  const handleUpgradeDone = useCallback(() => {
+  /**
+   * 工具快照变化后的统一刷新：重读本机工具，并在已有更新报告时顺手重新检查。
+   * 不重查的话，在应用外或其它入口更新完仍会显示旧的「有新版本线」提示。
+   */
+  const refreshSnapshot = useCallback(() => {
     void load();
-    void runUpdateCheck("manual");
+    if (updatesRef.current.status !== "idle") void runUpdateCheck("manual");
   }, [load, runUpdateCheck]);
+
+  const handleUpgradeDone = useCallback(() => {
+    refreshSnapshot();
+  }, [refreshSnapshot]);
 
   const readBasket = useCallback(async () => {
     if (!isTauri()) {
@@ -482,8 +493,8 @@ export default function App() {
 
   // 批次结束（含取消）后重读快照：成功项应变成「复用」，取消项保持原状。
   useEffect(() => {
-    if (batch.status === "done") void load();
-  }, [batch.status, load]);
+    if (batch.status === "done") refreshSnapshot();
+  }, [batch.status, refreshSnapshot]);
 
   const startBatchPlan = useCallback(async () => {
     if (basket.status !== "ready" || basket.basket.items.length === 0) return;
@@ -736,7 +747,7 @@ export default function App() {
             <button className="btn" data-basket-open onClick={() => setBasketOpen(true)}>
               {basketLabel}
             </button>
-            <button className="btn ghost" onClick={() => void load()}>重新检测</button>
+            <button className="btn ghost" onClick={refreshSnapshot}>重新检测</button>
             <ThemeToggle mode={themeMode} onChange={setThemeMode} />
           </div>
         </header>
@@ -759,7 +770,7 @@ export default function App() {
               <LifecycleGuide
                 action="install"
                 platform={platformFamily(navigator.userAgent)}
-                onRedetect={() => void load()}
+                onRedetect={refreshSnapshot}
               />
             </>
           )}
@@ -782,7 +793,7 @@ export default function App() {
               onOpenInstalled={() => setView("installed")}
               onOpenDiagnostics={() => setView("diagnostics")}
               onOpenSettings={() => setView("settings")}
-              onRedetect={() => void load()}
+              onRedetect={refreshSnapshot}
             />
           )}
           {state.status === "ready" && view === "tools" && (
@@ -812,7 +823,7 @@ export default function App() {
               onInstallVersion={(item) => openPlan(item, "install")}
               onAddToBasket={addToBasket}
               onBrowseRegistry={browseTools}
-              onReload={() => void load()}
+              onReload={refreshSnapshot}
               onOpenSettings={openNetworkSettings}
               onEnableMirror={enableMirror}
             />
@@ -822,6 +833,7 @@ export default function App() {
             <PresetsPage
               basket={basket.status === "ready" ? basket.basket : EMPTY_BASKET}
               basketWritable={basket.status === "ready"}
+              installedTools={state.status === "ready" ? state.tools : []}
               onAdd={addToBasket}
               onAddMany={addItemsToBasket}
               onOpenBasket={() => setBasketOpen(true)}
@@ -835,7 +847,7 @@ export default function App() {
               ignoredCount={suppressedUpdateCount}
               onCheckUpdates={() => void runUpdateCheck("manual")}
               onOpenUpgrade={openUpgrade}
-              onRedetect={() => void load()}
+              onRedetect={refreshSnapshot}
             />
           )}
           {state.status === "ready" && view === "project" && (
@@ -858,7 +870,7 @@ export default function App() {
                 setLocation({ status: "ready", view });
                 // 位置会影响「用哪个 mise」与它报告的数据目录，保存后重新检测一次；
                 // 不重新检测的话，页面下半部分仍显示旧路径，看起来像没生效。
-                void load();
+                refreshSnapshot();
                 return view;
               }}
               onPreview={previewNetwork}
@@ -928,7 +940,7 @@ export default function App() {
           kind={planTarget.kind}
           rows={networkRows}
           onClose={() => setPlanTarget(null)}
-          onDone={() => void load()}
+          onDone={refreshSnapshot}
         />
       )}
 

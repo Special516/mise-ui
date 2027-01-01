@@ -2179,6 +2179,14 @@ td.path,
   min-width: 0;
 }
 
+/* 工具名 + 升级图标：图标紧跟名称，不占卡片正文的整行高度。 */
+.tool-card-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .tool-desc {
   overflow: hidden;
   color: var(--muted-foreground);
@@ -2248,6 +2256,7 @@ td.path,
 }
 
 .card-version-name {
+  min-width: 0;
   overflow: hidden;
   font-weight: var(--weight-medium);
   text-overflow: ellipsis;
@@ -2260,8 +2269,14 @@ td.path,
 
 .card-version-notes {
   display: flex;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* 发行版徽标不参与压缩；行内其它说明按原样省略。 */
+.card-version-notes .pill {
+  flex: none;
 }
 
 .installed-note {
@@ -3474,7 +3489,42 @@ td.path,
   margin-top: var(--space-2);
 }
 
-/* 已安装卡片上的目标版本：更新入口直接在卡片上标出目标，不藏在二级页面。 */
+/* 工具名后的升级图标：小圆徽标，悬停/聚焦/展开时加深描边。 */
+.tool-upgrade-trigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: var(--primary-surface);
+  color: var(--primary);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.tool-upgrade-trigger:hover,
+.tool-upgrade-trigger[aria-expanded="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.tool-upgrade-trigger:focus-visible {
+  border-color: var(--primary);
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/*
+ * 已安装卡片的升级标识框：默认收在升级图标后，悬停/聚焦时以浮层展示。
+ * 位置由组件按视口计算并夹紧，`fixed` 避免被卡片或滚动容器裁切。
+ */
 .tool-card-update {
   display: flex;
   align-items: center;
@@ -3486,6 +3536,13 @@ td.path,
   background: var(--primary-surface);
   font-size: var(--text-xs);
   line-height: var(--leading-snug);
+}
+
+.tool-upgrade-pop {
+  position: fixed;
+  z-index: 60;
+  width: min(320px, calc(100vw - var(--space-4)));
+  box-shadow: var(--shadow-md);
 }
 
 .tool-card-update.is-optional {
@@ -4678,7 +4735,13 @@ td.path,
               </div>
               <span class="pill out">M11</span>
             </div>
-            <div class="tool-card-update">
+            <div class="tool-card-name-row">
+              <span class="tool-name">node</span>
+              <button class="tool-upgrade-trigger" type="button" aria-label="可升级到 24.30.0" aria-expanded="true">
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 12.5V3.5M4 7.5 8 3.5l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </button>
+            </div>
+            <div class="tool-card-update tool-upgrade-pop" style="position: static; margin-top: 8px">
               <span class="tool-card-update-text">
                 可升级到 <span class="mono strong">24.30.0</span>
                 <span class="muted"> · 可改为跟随 24 线</span>
@@ -4724,7 +4787,7 @@ td.path,
                 </li>
               </ul>
             </details>
-            <p class="note-line">主升级块（<code>.tool-card-update</code>）只用当前范围补丁；新版本线降为无底色次级行（<code>.tool-card-line-hint</code>）或折叠分组（<code>.upgrade-secondary</code>）。忽略按钮统一 ghost，不抢主操作。</p>
+            <p class="note-line">主升级框（<code>.tool-card-update</code>）只用当前范围补丁，平时收在工具名后的 <code>.tool-upgrade-trigger</code> 升级图标里，悬停/聚焦时以 <code>.tool-upgrade-pop</code> 浮层展开（上面为静态展示，未固定到视口）；新版本线降为无底色次级行（<code>.tool-card-line-hint</code>）或折叠分组（<code>.upgrade-secondary</code>）。忽略按钮统一 ghost，不抢主操作。</p>
           </div>
         </section>
 

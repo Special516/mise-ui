@@ -8,7 +8,8 @@ import {
   type Preset,
   type PresetCategory,
   type PresetCatalogDraft,
-  type PresetItem
+  type PresetItem,
+  type ToolInstall
 } from "../api";
 import { BrowserCard } from "../components/StateCards";
 import { ToolIcon } from "../components/ToolIcon";
@@ -23,6 +24,7 @@ import {
   presetCardNote,
   presetIssueNote,
   presetIssuesHeadline,
+  presetItemInstalled,
   presetItemNote
 } from "../viewModel";
 
@@ -42,12 +44,15 @@ type PresetsState =
 export function PresetsPage({
   basket,
   basketWritable,
+  installedTools,
   onAdd,
   onAddMany,
   onOpenBasket
 }: {
   basket: Basket;
   basketWritable: boolean;
+  /** 本机已安装工具快照；已安装的软件不再提供「加入清单」。 */
+  installedTools: readonly ToolInstall[];
   onAdd: (item: BasketItem) => void;
   onAddMany: (items: BasketItem[]) => void;
   onOpenBasket: () => void;
@@ -80,10 +85,12 @@ export function PresetsPage({
   const visible = useMemo(() => filterPresets(presets, category), [presets, category]);
   const issues = state.status === "ready" ? state.draft.issues : [];
 
-  /** 详情抽屉的批量加入：已在清单里的跳过，其余逐项走同一条清单写入路径。 */
+  /** 详情抽屉的批量加入：已安装或已在清单里的跳过，其余逐项走同一条清单写入路径。 */
   const addMany = (preset: Preset) => (items: PresetItem[]) => {
-    // 已在清单里的项不再加入（判重仍由 `addItems` 兜底），只统计给用户看。
-    const fresh = items.filter((item) => !findItem(basket, item));
+    // 已安装、已在清单里的项不再加入（判重仍由 `addItems` 兜底），只统计给用户看。
+    const fresh = items.filter(
+      (item) => !presetItemInstalled(item, installedTools) && !findItem(basket, item)
+    );
     if (fresh.length > 0) {
       onAddMany(
         fresh.map((item) => ({
@@ -188,6 +195,7 @@ export function PresetsPage({
               preset={preset}
               basket={basket}
               basketWritable={basketWritable}
+              installedTools={installedTools}
               onAdd={onAdd}
               onOpen={setDetail}
               onOpenBasket={onOpenBasket}
@@ -201,6 +209,7 @@ export function PresetsPage({
           preset={detail}
           basket={basket}
           basketWritable={basketWritable}
+          installedTools={installedTools}
           onClose={() => setDetail(null)}
           onAddMany={addMany(detail)}
         />
@@ -213,6 +222,7 @@ function PresetCard({
   preset,
   basket,
   basketWritable,
+  installedTools,
   onAdd,
   onOpen,
   onOpenBasket
@@ -220,6 +230,7 @@ function PresetCard({
   preset: Preset;
   basket: Basket;
   basketWritable: boolean;
+  installedTools: readonly ToolInstall[];
   onAdd: (item: BasketItem) => void;
   onOpen: (preset: Preset) => void;
   onOpenBasket: () => void;
@@ -246,6 +257,7 @@ function PresetCard({
             version: item.version,
             edition: item.edition
           });
+          const installed = presetItemInstalled(item, installedTools);
           const spec = presetItemNote(item);
           return (
             <li className="preset-tool" key={`${preset.id}-${index}`} data-preset-item={spec}>
@@ -254,7 +266,11 @@ function PresetCard({
               <span className="preset-tool-version">{item.version ?? "最新版"}</span>
               {item.edition && <span className="pill">{item.edition}</span>}
               <span className="preset-tool-action">
-                {existing ? (
+                {installed ? (
+                  <span className="pill out" data-preset-installed={item.tool}>
+                    已安装
+                  </span>
+                ) : existing ? (
                   <button className="btn sm ghost" onClick={onOpenBasket}>
                     已在清单
                   </button>

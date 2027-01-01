@@ -855,7 +855,8 @@ const PRESET_SAMPLE = {
         summary: "示例数据：JDK 用 temurin 发行版。",
         items: [
           { tool: "java", version: "21.0.1", edition: "temurin" },
-          { tool: "maven", version: "3.9.16", edition: null }
+          { tool: "maven", version: "3.9.16", edition: null },
+          { tool: "gradle", version: null, edition: null }
         ]
       }
     ]

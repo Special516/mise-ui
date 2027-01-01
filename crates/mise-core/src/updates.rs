@@ -592,6 +592,8 @@ fn push_line_candidate(
     let Some(latest) = non_empty(entry.latest.as_deref()) else {
         return;
     };
+    // 同版本或同线的 bump 结果不能变成「有新版本线」；更旧的结果由下面的
+    // 版本线比较拦住（pypy 的版本串不能用整串比较，必须比较版本线）。
     if latest == current {
         return;
     }
@@ -1871,6 +1873,44 @@ mod tests {
             "12",
             &row.versions[0],
             Some(&bump),
+        );
+        assert!(candidates.is_empty(), "{candidates:?}");
+    }
+
+    #[test]
+    fn push_line_candidate_rejects_same_or_older_latest() {
+        let row = tool_row("python", "3.15.3", Some("3.15"), true);
+        let mut candidates = Vec::new();
+        let same = OutdatedTool {
+            name: "python".to_string(),
+            requested: Some("3.15".to_string()),
+            current: Some("3.15.3".to_string()),
+            latest: Some("3.15.3".to_string()),
+            bump: Some("3.16.0".to_string()),
+            release_url: None,
+            source: None,
+        };
+        push_line_candidate(
+            &mut candidates,
+            "python",
+            "3.15.3",
+            "3.15",
+            "3.15",
+            &row.versions[0],
+            Some(&same),
+        );
+        let older = OutdatedTool {
+            latest: Some("3.15.2".to_string()),
+            ..same
+        };
+        push_line_candidate(
+            &mut candidates,
+            "python",
+            "3.15.3",
+            "3.15",
+            "3.15",
+            &row.versions[0],
+            Some(&older),
         );
         assert!(candidates.is_empty(), "{candidates:?}");
     }

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   errorText,
   listRemoteVersions,
@@ -13,6 +13,7 @@ import {
   compareInstalledVersions,
   filterRemoteVersions,
   findItem,
+  installedEditionChoice,
   installedStatus,
   ltsRule,
   needsEditionChoice,
@@ -31,13 +32,12 @@ const REMOTE_ROW_LIMIT = 40;
 const DEFAULT_EDITION_KEY = "__default__";
 
 type RemoteState =
-  | { status: "idle" }
   | { status: "loading" }
   | { status: "error"; message: string }
   | { status: "ready"; versions: RemoteVersion[] };
 
 /**
- * 工具详情：已安装版本（可能为空）+ 按需加载的可安装版本。
+ * 工具详情：已安装版本（可能为空）+ 打开时自动加载的可安装版本。
  *
  * 入参放宽到 `{ name, versions }`（M7-05）：未安装的工具也能从这里选发行版与版本，
  * 否则首启加入的 `python@latest` 永远补不上发行版（P0-2）。
@@ -76,7 +76,7 @@ export function ToolDetailDrawer({
   onEnableMirror?: () => Promise<void>;
   onClose: () => void;
 }) {
-  const [remote, setRemote] = useState<RemoteState>({ status: "idle" });
+  const [remote, setRemote] = useState<RemoteState>({ status: "loading" });
   // undefined = 还没选；null = 默认发行版（无前缀）。
   const [edition, setEdition] = useState<string | null | undefined>(undefined);
   /** 版本过滤只作用于**已加载**的条目，不发请求（M7-05）。 */
@@ -113,15 +113,30 @@ export function ToolDetailDrawer({
     }
   }, [name]);
 
+  // 打开版本选择即加载；StrictMode 会重复执行 effect，用 ref 保证每个工具只发一次请求
+  // （按 name 记账，换工具时重新加载，不依赖调用方用 key 重挂载）。
+  const autoLoadedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (autoLoadedForRef.current === name) return;
+    autoLoadedForRef.current = name;
+    void load();
+  }, [load]);
+
   // 分组要在 4146 条版本上跑，不能每次按键都重算（过滤框每敲一个字都会触发渲染）。
   const groups = useMemo(
     () => (remote.status === "ready" ? editionGroups(remote.versions) : []),
     [remote]
   );
   const choiceNeeded = needsEditionChoice(groups);
-  const activeEdition = choiceNeeded ? edition : (groups[0]?.edition ?? null);
+  // 还没手动选过时，默认跟随本机当前生效版本所属的发行版；没有对应项才让用户选。
+  const preferredEdition = useMemo(
+    () => (choiceNeeded ? installedEditionChoice(installedVersions, groups) : undefined),
+    [choiceNeeded, installedVersions, groups]
+  );
+  const selectedEdition = edition !== undefined ? edition : preferredEdition;
+  const activeEdition = choiceNeeded ? (selectedEdition ?? null) : (groups[0]?.edition ?? null);
   const activeGroup = groups.find((group) => group.edition === (activeEdition ?? null)) ?? null;
-  const blocked = choiceNeeded && edition === undefined;
+  const blocked = choiceNeeded && selectedEdition === undefined;
 
   const needle = filter.trim().toLowerCase();
   const rule = ltsRule(name);
@@ -188,8 +203,8 @@ export function ToolDetailDrawer({
             </div>
             <div className="drawer-sub" id="toolSub">
               {installed
-                ? `本机已安装 ${versions.length} 个版本。可安装版本按需加载。`
-                : "本机尚未安装。可安装版本按需加载。"}
+                ? `本机已安装 ${versions.length} 个版本。可安装版本自动加载。`
+                : "本机尚未安装。可安装版本自动加载。"}
             </div>
           </div>
           <button className="icon-btn" onClick={close} aria-label="关闭工具详情">×</button>
@@ -294,17 +309,6 @@ export function ToolDetailDrawer({
               {remote.status === "ready" && <span className="muted">{remote.versions.length} 个版本</span>}
             </div>
 
-            {remote.status === "idle" && (
-              <>
-                <p className="muted note-line">
-                  加载会访问网络，仅在你点击时请求。
-                </p>
-                <button className="btn" data-load-remote onClick={() => void load()}>
-                  加载可安装版本
-                </button>
-              </>
-            )}
-
             {remote.status === "loading" && <p className="muted">正在读取可安装版本…</p>}
 
             {remote.status === "error" && (
@@ -336,7 +340,9 @@ export function ToolDetailDrawer({
                     </div>
                     <SelectMenu
                       ariaLabel="发行版"
-                      value={edition === undefined ? null : (edition ?? DEFAULT_EDITION_KEY)}
+                      value={
+                        selectedEdition === undefined ? null : (selectedEdition ?? DEFAULT_EDITION_KEY)
+                      }
                       placeholder="选择发行版"
                       options={editionOptions(groups).map((group) => ({
                         value: group.edition ?? DEFAULT_EDITION_KEY,

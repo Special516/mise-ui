@@ -3,6 +3,7 @@ import type { Basket, BasketItem, IgnoredUpdate } from "../api";
 import type { ReadyState, UpdateState, UpgradeFocus } from "../appTypes";
 import { ToolDetailDrawer } from "../features/tools/ToolDetailDrawer";
 import { UninstallDialog } from "../features/install/UninstallDialog";
+import { UpgradeBadge } from "../features/updates/UpgradeBadge";
 import {
   currentUpdateReport,
   ignoredEntryForCandidate,
@@ -15,7 +16,6 @@ import {
   installedVersionNotes,
   updateErrorVisible,
   updateForTool,
-  updatePolicyShort,
   type InstalledFilter
 } from "../viewModel";
 import { Hint } from "../components/Hint";
@@ -29,7 +29,7 @@ import { toolDescription, useToolDescriptions } from "../features/tools/useToolD
  * 这一页回答三个问题，按优先级：**装了什么工具 → 哪个版本在生效 → 还有哪些版本**。
  *
  * 选中态按设计系统 §3.2 表达：`--accent` 表面 + 字重 + 状态点，不用彩色填充。
- * 版本号本身已含发行版前缀，所以不再单独显示发行版。
+ * 当前版本的发行版以徽标单独展示（有发行版前缀时），不要求用户从版本号里自己拆。
  */
 export function InstalledPage({
   state,
@@ -197,7 +197,17 @@ export function InstalledPage({
                 <div className="tool-card-head">
                   <ToolIcon tool={group.tool} />
                   <div className="tool-card-title">
-                    <span className="tool-name" title={group.tool}>{group.tool}</span>
+                    <span className="tool-card-name-row">
+                      <span className="tool-name" title={group.tool}>{group.tool}</span>
+                      {upgrade && (
+                        <UpgradeBadge
+                          tool={group.tool}
+                          update={upgrade}
+                          onUpgrade={() => onOpenUpgrade({ tool: group.tool })}
+                          onIgnore={() => onIgnoreUpdates([ignoredEntryForUpdate(upgrade)])}
+                        />
+                      )}
+                    </span>
                     {toolDescription(descriptions, group.tool) && (
                       <span className="tool-desc" title={toolDescription(descriptions, group.tool) ?? undefined}>
                         {toolDescription(descriptions, group.tool)}
@@ -222,8 +232,17 @@ export function InstalledPage({
                       >
                         {effective.version}
                       </span>
-                      {notes.length > 0 && (
+                      {(effective.edition || notes.length > 0) && (
                         <span className="card-version-notes">
+                          {effective.edition && (
+                            <span
+                              className="pill"
+                              data-installed-edition={effective.edition}
+                              title={`当前版本的发行版：${effective.edition}`}
+                            >
+                              {effective.edition}
+                            </span>
+                          )}
                           {notes.map((note) => (
                             <span className={`installed-note ${note.tone}`} key={note.text}>
                               {note.text}
@@ -254,31 +273,6 @@ export function InstalledPage({
                   </li>
                 </ul>
 
-                {upgrade && (
-                  <div className="tool-card-update" data-tool-update={group.tool}>
-                    <span className="tool-card-update-text">
-                      可升级到 <span className="mono strong">{upgrade.target}</span>
-                      <span className="muted"> · {updatePolicyShort(upgrade)}</span>
-                    </span>
-                    <span className="tool-card-update-actions">
-                      <button
-                        className="btn sm"
-                        data-tool-upgrade={group.tool}
-                        onClick={() => onOpenUpgrade({ tool: group.tool })}
-                      >
-                        升级
-                      </button>
-                      <button
-                        className="btn sm ghost"
-                        data-tool-upgrade-ignore={group.tool}
-                        title="忽略这个工具的当前升级提示；有新版本时会再提醒"
-                        onClick={() => onIgnoreUpdates([ignoredEntryForUpdate(upgrade)])}
-                      >
-                        忽略
-                      </button>
-                    </span>
-                  </div>
-                )}
                 {candidate && (
                   <div
                     className="tool-card-line-hint"

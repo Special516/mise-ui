@@ -216,7 +216,7 @@ M1 当前实现只做了「路径关键字 + `self_update_available`」两步；
 | 已装工具 | `mise ls --json` | 只读；可带 `--installed` |
 | 可升级（旧） | `mise outdated --json` | 只读；保留兼容，新界面用 M11 服务 |
 | 更新检查（M11） | `mise outdated --global [--bump] --json`、`mise latest <tool>@<line>` | 只读；启动后台或手动触发，见下节 |
-| 可用版本 | `mise ls-remote <tool> --json` | 只读；按需加载，不启动时全量拉 |
+| 可用版本 | `mise ls-remote <tool> --json` | 只读；打开工具详情时加载，启动时不拉 |
 | registry | `mise registry --json` | 只读；缓存（建议 24h），搜索时懒加载 |
 | 仅安装 | `mise install <tool>@<version>` | 不写配置；用于 scope=install |
 | 安装并全局 | `mise use --global <tool>@<version>` | 写全局配置；需预检展示；版本线请求先 `mise install` 再 `use` |
@@ -475,6 +475,7 @@ plan_batch(items)            start_batch(items, confirmed)          cancel_batch
 UpdateReport { items[], lineCandidates[], warnings[] }
   ├─ items：默认升级项（range / exact 同线）         policy = latest | line | channel | exact
   ├─ lineCandidates：跨版本线候选（默认不选中）      currentLine / targetLine / target
+  │    · 前端 reconcileUpdateReport 按当前 active 已安装版本过滤与现状不符的旧条目
   └─ warnings：单个版本线解析失败、提前取消或 latest 总预算耗尽等非致命提示
 
 UpgradeDialog → plan_upgrade(selections)（只读；占用升级槽位，可取消）
@@ -506,7 +507,9 @@ UpgradeDialog → plan_upgrade(selections)（只读；占用升级槽位，可�
 | 精确 pin → 跟随版本线（显式选择） | `mise upgrade --global <tool>@<line>` | 改为版本线请求 |
 | 跨版本线候选（需勾选） | `mise upgrade --global <tool>@<new-line>` | 改为新版本线请求 |
 
-安装侧联动：工具详情加载远端版本时 Rust 填充 `RemoteVersion.lineRequest`。具体版本行默认精确锁定（「锁定此版本」），有规则时另给「跟随 X 线」；LTS 视图每行是版本线，主操作为「跟随 X 线」、次操作为「锁定此版本」。`InstallPlan.prepare_args` 在全局版本线安装时先跑 `mise install <spec>`（避免 `mise use tool@24` 复用旧补丁），再跑 `mise use --global <spec>`。预检对版本线请求使用独立 `PreflightReason::versionLine`，不把它当作精确版本比较；`InstallPlan.config_note` 在「设为默认」会把版本线请求改成精确版本时给出提醒。
+刷新联动：外壳 `refreshSnapshot` 在工具快照变化（重新检测 / 升级 / 安装 / 卸载 / 设为默认 / 批量结束 / 位置变更）后重读快照，并在此前已有更新报告时自动重跑 `check_tool_updates`；前端 `reconcileUpdateReport` 展示前按当前 active 已安装版本过滤 `current` 不一致或 `target == current` 的旧条目。
+
+安装侧联动：打开工具详情即加载远端版本（`list_remote_versions`），Rust 填充 `RemoteVersion.lineRequest`；多发行版时前端用 `installedEditionChoice` 默认选中有已安装版本对应的发行版，没有对应项仍要求用户选择。具体版本行默认精确锁定（「锁定此版本」），有规则时另给「跟随 X 线」；LTS 视图每行是版本线，主操作为「跟随 X 线」、次操作为「锁定此版本」。`InstallPlan.prepare_args` 在全局版本线安装时先跑 `mise install <spec>`（避免 `mise use tool@24` 复用旧补丁），再跑 `mise use --global <spec>`。预检对版本线请求使用独立 `PreflightReason::versionLine`，不把它当作精确版本比较；`InstallPlan.config_note` 在「设为默认」会把版本线请求改成精确版本时给出提醒。
 
 `config/updates.json` 控制启动检查开关（默认开启）并保存 `ignoredUpdates`（ADR-0056）：每条记录 `{ tool, kind: "item" | "line", target, targetLine }`，只隐藏匹配当前目标的提示，目标变化后自动恢复提醒。`ignore_tool_updates` / `clear_ignored_tool_updates` 负责原子读写；`save_update_settings` 保存启动开关时保留磁盘上的忽略列表。前端用纯函数 `filterUpdateReport` / `applyIgnoredUpdates` 过滤检查结果，用 `scopeUpdateReport` 把单工具入口收窄到该工具 / 该版本线；主提醒只统计 `items`，`lineCandidates` 作为次要提示折叠展示。
 

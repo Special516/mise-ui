@@ -1449,6 +1449,26 @@ export function needsEditionChoice(groups: EditionGroup[]): boolean {
 }
 
 /**
+ * 多发行版时默认选哪个：优先当前生效版本所属的发行版，其次其它已安装版本。
+ *
+ * 返回 `undefined` 表示可选项里没有对应的发行版（例如未安装、或已装发行版不在列表里），
+ * 这时仍要让用户明确选择，不随便替他挑一个实现。
+ */
+export function installedEditionChoice(
+  installed: Array<Pick<ToolVersion, "edition" | "active" | "installed">>,
+  groups: EditionGroup[]
+): string | null | undefined {
+  const ordered = [...installed].sort(
+    (a, b) => Number(b.active) - Number(a.active) || Number(b.installed) - Number(a.installed)
+  );
+  for (const entry of ordered) {
+    const edition = trimmed(entry.edition);
+    if (groups.some((group) => group.edition === edition)) return edition;
+  }
+  return undefined;
+}
+
+/**
  * 版本通道（M7-19）：LTS / 稳定 / 预发布。
  *
  * `mise ls-remote` 只给版本号与日期，没有 LTS 字段；这里按各工具**公开的约定**推断，
@@ -1949,6 +1969,24 @@ export function presetCardNote(preset: Preset): string {
  */
 export function presetItemNote(item: Pick<Preset["items"][number], "tool" | "version" | "edition">): string {
   return itemSpec(item);
+}
+
+/**
+ * 该组合项对应的工具是否已在本机安装（只看工具名与是否有已安装版本）。
+ *
+ * 组合模板里已安装的软件不再提供「加入清单」：版本差异与发行版切换走已安装页的
+ * 「管理版本」，清单只承载安装。
+ */
+export function presetItemInstalled(
+  item: Pick<Preset["items"][number], "tool">,
+  tools: readonly ToolInstall[]
+): boolean {
+  const key = item.tool.trim().toLowerCase();
+  return tools.some(
+    (tool) =>
+      tool.name.trim().toLowerCase() === key &&
+      tool.versions.some((version) => version.installed)
+  );
 }
 
 /** 校验问题码 → 中文原因。核心层只给码与上下文，文案在这里。 */
@@ -2623,6 +2661,50 @@ export function ignoredMatchesForReport(
           ignoredUpdateMatchesCandidate(entry, candidate)
         ))
   );
+}
+
+/**
+ * 用当前工具快照校正更新报告：只保留与当前生效已安装版本一致的升级项/版本线候选。
+ *
+ * 应用运行期间工具可能在应用内其它路径或终端被更新；旧报告里仍带着旧 current 的
+ * 候选会显示成「有新版本线 3.15（3.15.3）」却与卡片上的 3.15.3 自相矛盾。
+ * 这里在展示前按当前 active 已安装版本过滤，真正的重新检查由外壳触发。
+ */
+export function reconcileUpdateReport(updates: UpdateState, tools: ToolInstall[]): UpdateState {
+  const activeVersions = new Map<string, string>();
+  for (const tool of tools) {
+    const active = tool.versions.find((version) => version.installed && version.active);
+    if (active) activeVersions.set(tool.name.trim().toLowerCase(), active.version);
+  }
+  if (activeVersions.size === 0) return updates;
+
+  /** 条目仍与现状一致才保留：current 匹配 active 版本，且目标不等于它。 */
+  const fresh = (entry: { tool: string; current: string; target: string }): boolean => {
+    const version = activeVersions.get(entry.tool.trim().toLowerCase());
+    return version === undefined || (version === entry.current && entry.target !== version);
+  };
+  const prune = (report: UpdateReport): UpdateReport => {
+    const items = report.items.filter(fresh);
+    const lineCandidates = report.lineCandidates.filter(fresh);
+    if (
+      items.length === report.items.length &&
+      lineCandidates.length === report.lineCandidates.length
+    ) {
+      return report;
+    }
+    return { ...report, items, lineCandidates };
+  };
+
+  if (updates.status === "ready") {
+    const report = prune(updates.report);
+    return report === updates.report ? updates : { ...updates, report };
+  }
+  if (updates.status === "checking" || updates.status === "error") {
+    if (!updates.previous) return updates;
+    const previous = prune(updates.previous);
+    return previous === updates.previous ? updates : { ...updates, previous };
+  }
+  return updates;
 }
 
 /** 把忽略记录应用到检查状态：保留错误、检查中与上次结果语义。 */
